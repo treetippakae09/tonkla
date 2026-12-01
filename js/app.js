@@ -1,0 +1,906 @@
+/* น้องพลเมืองดี — Frontend (Vanilla JS, ไม่มี build)
+ * ผู้พัฒนา: นางสาวตรีทิพพา แก้วหานาม ครู โรงเรียนพิทยาลงกรณ์พิทยาคม */
+'use strict';
+
+const APPCFG = window.NPD_CONFIG || {};
+const DEMO = !APPCFG.API_URL || /[?&]demo=1/.test(location.search);
+const S = { token: store('npd_token'), user: null, settings: {}, students: [], smap: {}, today: '', cache: new Map(), nav: 0 };
+const DAYS = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
+const MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+const ROLE_TH = { admin: 'ครูแอดมิน', teacher: 'ครู', student: 'นักเรียน' };
+const CLASSROLE_TH = { head: 'หัวหน้าห้อง', deputy: 'รองหัวหน้าห้อง' };
+
+/* ============================== utils ============================== */
+function store(k, v) {
+  try {
+    if (v === undefined) return localStorage.getItem(k);
+    if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v);
+  } catch (e) { return null; }
+}
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = v => { const n = parseFloat(v); return isNaN(n) ? 0 : n; };
+const baht = n => '฿' + num(n).toLocaleString('th-TH', { maximumFractionDigits: 2 });
+const fx = n => num(n).toLocaleString('th-TH', { maximumFractionDigits: 2 });
+function thDate(s, withDay) {
+  if (!s) return '';
+  const p = String(s).slice(0, 10).split('-');
+  if (p.length < 3) return s;
+  const d = new Date(+p[0], +p[1] - 1, +p[2]);
+  return (withDay ? 'วัน' + ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'][d.getDay()] + 'ที่ ' : '') + (+p[2]) + ' ' + MONTHS[+p[1] - 1] + ' ' + (+p[0] + 543);
+}
+const timeOf = ts => String(ts || '').slice(11, 16);
+const isTeacher = () => S.user && (S.user.role === 'admin' || S.user.role === 'teacher');
+const isAdmin = () => S.user && S.user.role === 'admin';
+const isLeader = () => isTeacher() || (S.user && (S.user.classRole === 'head' || S.user.classRole === 'deputy'));
+function stu(u) { return S.smap[u] || { username: u, no: '', firstName: u, nickname: '' }; }
+function stuLine(u) { const s = stu(u); return `<b>${esc(s.no)}</b> ${esc(s.firstName)}${s.nickname ? ` <span class="muted small">(${esc(s.nickname)})</span>` : ''}`; }
+function imgUrl(id) {
+  if (!id) return '';
+  if (DEMO && window.NPD_DEMO_IMG) return window.NPD_DEMO_IMG(id);
+  return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w1000';
+}
+function imgTag(id) {
+  if (!id) return '<div class="ph noimg">ไม่มีภาพ</div>';
+  const u = imgUrl(id);
+  return `<div class="ph" onclick="UI.zoom('${esc(u)}')"><img src="${esc(u)}" loading="lazy" alt="" onerror="this.parentNode.className='ph noimg';this.parentNode.onclick=null;this.outerHTML='ภาพถูกลบแล้ว (เก็บไว้ 10 วัน)'"></div>`;
+}
+
+/* ============================== API ============================== */
+let busyN = 0;
+function busy(d) { busyN += d; $('#bar').classList.toggle('on', busyN > 0); }
+
+async function api(action, data = {}) {
+  busy(1);
+  try {
+    const payload = Object.assign({ action, token: S.token }, data);
+    let res;
+    if (DEMO) res = await window.NPD_DEMO_API(payload);
+    else {
+      const r = await fetch(APPCFG.API_URL, { method: 'POST', body: JSON.stringify(payload), redirect: 'follow' });
+      res = await r.json();
+    }
+    if (!res.ok) {
+      if (action !== 'login' && /เข้าสู่ระบบ|หมดอายุ/.test(res.error)) logout(true);
+      throw new Error(res.error);
+    }
+    return res.data;
+  } catch (e) {
+    if (e instanceof TypeError) throw new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง');
+    throw e;
+  } finally { busy(-1); }
+}
+
+/** โหลดแบบเร็ว: แสดงข้อมูลที่เคยโหลดทันที แล้วค่อยอัปเดตเมื่อได้ข้อมูลใหม่ */
+async function load(action, data, render) {
+  const key = action + JSON.stringify(data || {}), nav = S.nav;
+  const hit = S.cache.get(key);
+  if (hit) render(hit, true); else skeleton();
+  try {
+    const d = await api(action, data);
+    S.cache.set(key, d);
+    if (nav === S.nav && (!hit || JSON.stringify(hit) !== JSON.stringify(d))) render(d, false);
+    return d;
+  } catch (e) {
+    if (nav !== S.nav) return;
+    if (!hit) view(`<div class="card pad center"><p>⚠️ ${esc(e.message)}</p><button class="btn" onclick="route()">ลองใหม่</button></div>`);
+    else UI.toast(e.message, 'err');
+  }
+}
+function bust(...prefixes) { for (const k of [...S.cache.keys()]) if (prefixes.some(p => k.startsWith(p))) S.cache.delete(k); }
+
+/* ============================== UI helpers ============================== */
+const UI = {
+  toast(msg, type = '') {
+    const t = document.createElement('div');
+    t.className = 'toast ' + type; t.textContent = msg;
+    $('#toasts').appendChild(t);
+    setTimeout(() => t.remove(), type === 'err' ? 4500 : 2600);
+  },
+  open(html) { $('#sheetBody').innerHTML = html; $('#sheet').classList.remove('hidden'); },
+  close() { $('#sheet').classList.add('hidden'); $('#sheetBody').innerHTML = ''; },
+  zoom(src) { const z = $('#zoom'); $('img', z).src = src; z.classList.remove('hidden'); },
+  confirm(msg) { return window.confirm(msg); }
+};
+function view(html) { $('#view').innerHTML = html; }
+function skeleton() { view('<div class="skel" style="height:110px"></div><div class="skel"></div><div class="skel"></div>'); }
+function seg(items, cur, fn) { return `<div class="seg">${items.map(([k, l]) => `<button class="${k === cur ? 'on' : ''}" onclick="${fn}('${k}')">${l}</button>`).join('')}</div>`; }
+function empty(msg) { return `<div class="empty"><img src="assets/logo-512.png" alt=""><p>${msg}</p></div>`; }
+function statusChip(st) {
+  return { pending: '<span class="chip warn">รอตรวจ</span>', approved: '<span class="chip ok">ผ่าน ✓</span>', rejected: '<span class="chip bad">ไม่ผ่าน</span>', clean: '<span class="chip ok">สะอาด ✓</span>', dirty: '<span class="chip bad">ไม่สะอาด</span>', none: '<span class="chip">ยังไม่ส่ง</span>' }[st] || '';
+}
+
+/** ย่อภาพก่อนอัปโหลด เพื่อให้ส่งเร็ว */
+function compressImage(file, max = 1280, q = 0.72) {
+  return new Promise((resolve, reject) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', q));
+    };
+    img.onerror = () => reject(new Error('เปิดไฟล์ภาพไม่ได้'));
+    img.src = url;
+  });
+}
+function loadScript(src) {
+  return new Promise((ok, no) => {
+    if (document.querySelector(`script[src="${src}"]`)) return ok();
+    const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('โหลดไลบรารีไม่สำเร็จ'));
+    document.head.appendChild(s);
+  });
+}
+
+/* ============================== auth & boot ============================== */
+async function boot() {
+  if (DEMO) {
+    $('#demoBanner').classList.remove('hidden');
+    $('#demoHint').innerHTML = `<div class="demo-hint">โหมดทดลอง ลองเข้าด้วยบัญชีตัวอย่าง:<br>
+      <button type="button" class="btn sm" onclick="A.demoLogin('admin','admin')">ครูแอดมิน</button>
+      <button type="button" class="btn sm" onclick="A.demoLogin('teacher1','1234')">ครู</button>
+      <button type="button" class="btn sm" onclick="A.demoLogin('65001','65001')">หัวหน้าห้อง</button>
+      <button type="button" class="btn sm" onclick="A.demoLogin('65004','65004')">นักเรียน</button></div>`;
+    await DEMO_READY;
+  }
+  if (!S.token) return showLogin();
+  const cached = store('npd_boot');
+  if (cached) { try { applyBoot(JSON.parse(cached)); } catch (e) {} }
+  try {
+    const d = await api('boot');
+    applyBoot(d); store('npd_boot', JSON.stringify(d));
+  } catch (e) {
+    if (!S.user) { showLogin(); UI.toast(e.message, 'err'); }
+  }
+}
+function applyBoot(d) {
+  S.user = d.user; S.settings = d.settings || {}; S.today = d.today;
+  S.students = d.students || []; S.smap = {};
+  S.students.forEach(s => { S.smap[s.username] = s; });
+  $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
+  $('#roomName').textContent = [S.settings.roomName, S.settings.term].filter(Boolean).join(' · ');
+  $('#avatar').textContent = (S.user.nickname || S.user.firstName || '?').trim().charAt(0);
+  route();
+}
+function showLogin() { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); }
+function logout(silent) {
+  S.token = null; S.user = null; S.cache.clear();
+  store('npd_token', null); store('npd_boot', null);
+  showLogin();
+  if (silent) UI.toast('กรุณาเข้าสู่ระบบอีกครั้ง', 'err');
+}
+$('#loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, btn = $('button[type=submit]', f);
+  btn.disabled = true;
+  try {
+    const d = await api('login', { username: f.username.value.trim(), password: f.password.value.trim() });
+    S.token = d.token; store('npd_token', d.token);
+    f.reset(); location.hash = '#/home';
+    await boot();
+  } catch (err) { UI.toast(err.message, 'err'); }
+  btn.disabled = false;
+});
+
+/* ============================== router ============================== */
+const PAGES = {};
+function route() {
+  if (!S.user) return;
+  const [p, ...args] = location.hash.replace(/^#\/?/, '').split('/');
+  S.nav++;
+  const key = p === 'act' ? 'act-' + (args[0] || 'normal') : p === 'review' ? 'act-' + (args[0] || 'normal') : p;
+  document.querySelectorAll('.tabbar a').forEach(a => a.classList.toggle('on', a.dataset.r === (key || 'home')));
+  window.scrollTo(0, 0);
+  (PAGES[p] || PAGES.home)(...args);
+}
+window.addEventListener('hashchange', route);
+
+/* ============================== หน้าหลัก ============================== */
+PAGES.home = () => load('dashboard', {}, d => {
+  const u = S.user, hi = u.nickname || u.firstName;
+  let h = `<div class="card hello"><img src="assets/logo-512.png" alt=""><div><h2>สวัสดี ${esc(hi)} 👋</h2><p>${thDate(d.today, true)}</p><p class="small">${esc(ROLE_TH[u.role])}${u.classRole ? ' · ' + CLASSROLE_TH[u.classRole] : ''}</p></div></div>`;
+  if (d.role === 'teacher') {
+    h += `<div class="tiles">
+      ${tile('#/saving', 'saving', 'ออมเงินวันนี้', d.savedToday ? 'บันทึกแล้ว ✓' : 'ยังไม่บันทึก', 0, !d.savedToday)}
+      ${tile('#/duty', 'duty', 'ตรวจเวร', `ส่งวันนี้ ${d.dutyToday} คน`, d.dutyPending)}
+      ${tile('#/review/normal', 'act', 'อนุมัติกิจกรรม', 'รอตรวจ ' + d.pendingAct + ' รายการ', d.pendingAct)}
+      ${tile('#/review/special', 'special', 'อนุมัติกิจกรรมพิเศษ', 'รอตรวจ ' + d.pendingSpecial + ' รายการ', d.pendingSpecial)}
+      ${tile('#/ledger', 'ledger', 'รายรับ-รายจ่าย', 'เงินห้อง')}
+      ${tile('#/score', 'score', 'คะแนนและเกรด', 'ตัดเกรด · ส่งออก')}
+      ${tile('#/students', 'students', 'นักเรียน', d.students + ' คน')}
+      ${isAdmin() ? tile('#/settings', 'settings', 'ตั้งค่าระบบ', 'คะแนน · LINE OA') : tile('#/me', 'user', 'บัญชีของฉัน', 'เปลี่ยนรหัสผ่าน')}
+    </div>`;
+  } else {
+    const bal = d.savingBalance;
+    h += `<div class="grid2 mt">
+      <a class="card stat" href="#/saving" style="text-decoration:none;color:inherit"><div class="l">${ic('saving', 'in')} เงินออมของฉัน</div><div class="v">${baht(d.savingCash)}</div><div class="small ${bal < 0 ? '' : 'muted'}" style="${bal < 0 ? 'color:var(--bad)' : ''}">${bal > 0 ? 'ออมล่วงหน้า ' + baht(bal) : bal < 0 ? 'ค้างออม ' + baht(-bal) : 'ออมครบทุกวัน 🎉'}</div></a>
+      <a class="card stat" href="#/duty" style="text-decoration:none;color:inherit"><div class="l">${ic('duty', 'in')} เวรวันนี้</div><div class="v" style="font-size:1.15rem;margin:4px 0">${d.dutyToday ? 'มีเวร' : 'ไม่มีเวร'}</div>${d.dutyToday || d.dutyStatus !== 'none' ? statusChip(d.dutyStatus) : ''}</a>
+    </div>
+    <div class="tiles">
+      ${tile('#/act/normal', 'act', 'กิจกรรม', d.todoAct ? 'ค้างส่ง ' + d.todoAct + ' งาน' : 'ส่งครบแล้ว ✓', d.todoAct)}
+      ${tile('#/act/special', 'special', 'กิจกรรมพิเศษ', d.todoSpecial ? 'ยังไม่ส่ง ' + d.todoSpecial + ' งาน' : 'ส่งครบแล้ว ✓', d.todoSpecial)}
+      ${tile('#/score', 'score', 'คะแนนของฉัน', 'ดูคะแนนสะสม')}
+      ${isLeader() ? tile('#/saving', 'record', 'บันทึกออมห้อง', 'สำหรับหัวหน้า/รองฯ', 0, true) : tile('#/me', 'user', 'บัญชีของฉัน', 'เปลี่ยนรหัสผ่าน')}
+    </div>`;
+  }
+  view(h);
+});
+function tile(href, icon, title, sub, badge, hl) {
+  return `<a class="card tile${hl ? ' hl' : ''}" href="${href}">${icBadge(icon)}<b>${title}</b><small>${sub}</small>${badge ? `<span class="badge">${badge}</span>` : ''}</a>`;
+}
+
+/* ============================== ออมเงิน ============================== */
+const SV = { tab: 'record', date: '', amount: 0, note: '', rows: [], day: null };
+
+PAGES.saving = (tab) => {
+  if (!isLeader()) return savingMine();
+  SV.tab = tab || SV.tab || 'record';
+  if (SV.tab === 'mine') return savingMine(null, true);
+  if (SV.tab === 'record') return savingRecord(SV.date || S.today);
+  if (SV.tab === 'sum') return savingSummary();
+  return savingHistory();
+};
+function svTabs() { return `<div class="sec-title"><h2>${ic('saving','hi')}ระบบออมเงิน</h2></div>` + seg([['record', 'บันทึกวันนี้'], ['sum', 'ยอดรายคน'], ['hist', 'ประวัติ']].concat(isTeacher() ? [] : [['mine', 'ของฉัน']]), SV.tab, 'A.svTab'); }
+
+async function savingRecord(date) {
+  SV.date = date; const nav = S.nav;
+  view(svTabs() + '<div class="skel" style="height:140px"></div><div class="skel" style="height:300px"></div>');
+  try {
+    const d = await api('savingDay', { date });
+    if (nav !== S.nav) return;
+    SV.day = d.day; SV.amount = d.day ? d.day.amount : (d.lastAmount || 0); SV.note = d.day ? d.day.note : '';
+    SV.rows = d.rows.map(r => Object.assign({}, r));
+    renderSavingRecord();
+  } catch (e) { view(svTabs() + `<div class="card pad">⚠️ ${esc(e.message)}</div>`); }
+}
+function renderSavingRecord() {
+  view(svTabs() + `
+    <div class="card pad">
+      <div class="grid2">
+        <label>วันที่เก็บ<input type="date" value="${SV.date}" onchange="A.svDate(this.value)"></label>
+        <label>เก็บคนละ (บาท)<input type="number" inputmode="decimal" min="0" value="${SV.amount || ''}" placeholder="เช่น 10" oninput="A.svAmount(this.value)"></label>
+      </div>
+      <label style="margin:0">หมายเหตุ<input value="${esc(SV.note)}" placeholder="ไม่บังคับ" oninput="SV.note=this.value"></label>
+      <div class="row mt">${SV.day ? '<span class="chip info">แก้ไขรายการเดิม</span>' : '<span class="chip warn">รายการใหม่</span>'}
+        <button class="btn sm right" onclick="A.svAll(true)">✓ ติ๊กทุกคน</button><button class="btn sm" onclick="A.svAll(false)">ล้าง</button></div>
+    </div>
+    <p class="small muted" style="margin:10px 4px">แตะชื่อเพื่อติ๊กว่าจ่ายแล้ว · ช่องขวาคือ <b>ออมเพิ่ม</b> (ยอดเกินจะยกไปวันถัดไป)</p>
+    <div class="list" id="svList">${SV.rows.map((r, i) => svRow(r, i)).join('') || empty('ยังไม่มีรายชื่อนักเรียน')}</div>
+    <div class="sticky-foot"><div class="sum" id="svSum"></div><button class="btn primary" onclick="A.svSave(this)">💾 บันทึก</button></div>`);
+  svSum();
+}
+function svRow(r, i) {
+  const amt = num(SV.amount), cov = r.carry >= amt && amt > 0;
+  const cash = (r.paid ? amt : 0) + num(r.extra), after = r.carry + cash - amt;
+  const s = stu(r.username);
+  const sub = [];
+  if (r.carry > 0) sub.push('ยกมา ' + baht(r.carry)); else if (r.carry < 0) sub.push('<span style="color:var(--bad)">ค้าง ' + baht(-r.carry) + '</span>');
+  sub.push(after >= 0 ? (after > 0 ? '→ ยกไป ' + baht(after) : '→ ครบ') : '<span style="color:var(--bad)">→ ค้าง ' + baht(-after) + '</span>');
+  return `<div class="srow${r.paid ? ' on' : ''}${cov ? ' cov' : ''}" id="sv${i}">
+    <button class="chk" onclick="A.svToggle(${i})" aria-label="จ่าย">${!r.paid && cov ? 'ยกยอด' : '✓'}</button>
+    <div class="who" onclick="A.svToggle(${i})"><div class="t"><b>${esc(s.no)}</b> ${esc(s.firstName)} <span class="muted small">${esc(s.nickname)}</span></div><div class="s">${sub.join(' · ')}</div></div>
+    <input class="extra" type="number" inputmode="decimal" min="0" placeholder="+ออม" value="${r.extra || ''}" oninput="A.svExtra(${i},this.value)">
+  </div>`;
+}
+function svSum() {
+  const amt = num(SV.amount);
+  let paid = 0, total = 0, cov = 0;
+  SV.rows.forEach(r => { if (r.paid) paid++; else if (r.carry >= amt && amt > 0) cov++; total += (r.paid ? amt : 0) + num(r.extra); });
+  const el = $('#svSum');
+  if (el) el.innerHTML = `จ่าย ${paid}/${SV.rows.length} คน${cov ? ` · ยกยอด ${cov}` : ''}<br><b>${baht(total)}</b>`;
+}
+
+function savingSummary() {
+  return load('savingSummary', {}, rows => {
+    const total = rows.reduce((a, r) => a + r.cash, 0);
+    view(svTabs() + `<div class="grid2 mb"><div class="card stat"><div class="l">ยอดออมรวมทั้งห้อง</div><div class="v">${baht(total)}</div></div>
+      <div class="card stat"><div class="l">ค้างออม</div><div class="v" style="color:var(--bad)">${rows.filter(r => r.balance < 0).length} คน</div></div></div>
+      <div class="list">${rows.map(r => {
+        const s = stu(r.username);
+        return `<div class="li tap" onclick="A.svPerson('${esc(r.username)}')"><span class="no">${esc(s.no)}</span><div class="grow"><div class="t">${esc(s.firstName)} <span class="muted small">${esc(s.nickname)}</span></div>
+          <div class="s">ออมครบ ${r.covered}/${r.days} วัน</div></div><div style="text-align:right"><b>${baht(r.cash)}</b><br>${r.balance > 0 ? `<span class="chip info">+${fx(r.balance)}</span>` : r.balance < 0 ? `<span class="chip bad">ค้าง ${fx(-r.balance)}</span>` : '<span class="chip ok">ครบ</span>'}</div></div>`;
+      }).join('') || empty('ยังไม่มีข้อมูล')}</div>`);
+  });
+}
+function savingHistory() {
+  return load('savingDays', {}, days => {
+    view(svTabs() + (days.length ? `<div class="list">${days.map(d => `<div class="li tap" onclick="A.svOpenDay('${d.date}')">
+      <span class="no">🗓️</span><div class="grow"><div class="t">${thDate(d.date, true)}</div><div class="s">คนละ ${baht(d.amount)} · จ่าย ${d.payers}/${d.students} คน${d.note ? ' · ' + esc(d.note) : ''}</div></div>
+      <b>${baht(d.total)}</b>${isTeacher() ? `<button class="btn ghost sm" onclick="event.stopPropagation();A.svDelDay('${d.id}','${d.date}')">🗑️</button>` : ''}</div>`).join('')}</div>` : empty('ยังไม่มีการเก็บออม')));
+  });
+}
+function savingMine(username, withTabs) {
+  return load('savingMy', username ? { username } : {}, d => {
+    const html = savingHistHtml(d);
+    view((withTabs ? svTabs() : `<div class="sec-title"><h2>${ic('saving','hi')}เงินออมของฉัน</h2></div>`) + html);
+  });
+}
+function savingHistHtml(d) {
+  return `<div class="grid2 mb"><div class="card stat"><div class="l">ออมสะสม</div><div class="v">${baht(d.cash)}</div></div>
+    <div class="card stat"><div class="l">สถานะ</div><div class="v" style="font-size:1.2rem;${d.balance < 0 ? 'color:var(--bad)' : ''}">${d.balance > 0 ? 'ล่วงหน้า ' + baht(d.balance) : d.balance < 0 ? 'ค้าง ' + baht(-d.balance) : 'ครบ ✓'}</div><div class="small muted">ครบ ${d.covered}/${d.days} วัน</div></div></div>
+    <div class="list">${d.hist.map(h => `<div class="li"><span class="no">${h.covered ? '✅' : '⏳'}</span><div class="grow"><div class="t">${thDate(h.date)}</div>
+      <div class="s">ต้องออม ${baht(h.amount)}${h.extra ? ' · ออมเพิ่ม ' + baht(h.extra) : ''}${!h.paid && h.carryBefore >= h.amount && !h.extra ? ' · ใช้ยอดยกมา' : ''}</div></div><b>${baht(h.cash)}</b></div>`).join('') || empty('ยังไม่มีประวัติการออม')}</div>`;
+}
+
+/* ============================== รายรับ-รายจ่าย ============================== */
+PAGES.ledger = () => {
+  if (!isTeacher()) return PAGES.home();
+  return load('ledgerList', {}, d => {
+    view(`<div class="sec-title"><h2>${ic('ledger','hi')}รายรับ-รายจ่ายห้อง</h2><button class="btn primary sm" onclick="A.ledgerForm()">+ เพิ่มรายการ</button></div>
+      <div class="card pad" style="background:linear-gradient(135deg,var(--teal),var(--sky));color:#fff"><div class="small">ยอดเงินคงเหลือ</div><div style="font:600 2rem Mitr">${baht(d.balance)}</div></div>
+      <div class="grid2 mt mb" style="grid-template-columns:repeat(3,1fr)">
+        <div class="card stat"><div class="l">เงินออม</div><div class="v" style="font-size:1.1rem">${baht(d.saving)}</div></div>
+        <div class="card stat"><div class="l">รับอื่น ๆ</div><div class="v" style="font-size:1.1rem">${baht(d.income)}</div></div>
+        <div class="card stat"><div class="l">รายจ่าย</div><div class="v" style="font-size:1.1rem;color:var(--bad)">${baht(d.expense)}</div></div></div>
+      <div class="list">${d.items.map(it => `<div class="li"><span class="no">${it.type === 'expense' ? '📤' : it.type === 'saving' ? '🐷' : '📥'}</span>
+        <div class="grow"><div class="t">${esc(it.desc || (it.type === 'expense' ? 'รายจ่าย' : 'รายรับ'))}</div><div class="s">${thDate(it.date)}${it.auto ? ' · ดึงจากระบบออม' : ''}</div></div>
+        <b style="color:${it.type === 'expense' ? 'var(--bad)' : 'var(--ok)'}">${it.type === 'expense' ? '-' : '+'}${baht(it.amount)}</b>
+        ${it.auto ? '' : `<button class="btn ghost sm" onclick="A.ledgerDel('${it.id}')">🗑️</button>`}</div>`).join('') || empty('ยังไม่มีรายการ')}</div>`);
+  });
+};
+
+/* ============================== เวร ============================== */
+const DT = { date: '', rows: [] };
+PAGES.duty = () => isTeacher() ? dutyTeacher(DT.date || S.today) : dutyStudent();
+
+async function dutyTeacher(date) {
+  DT.date = date; const nav = S.nav;
+  const key = 'dutyList' + JSON.stringify({ date });
+  const hit = S.cache.get(key);
+  if (hit) { DT.rows = hit.rows; renderDuty(); } else skeleton();
+  try {
+    const d = await api('dutyList', { date });
+    S.cache.set(key, d);
+    if (nav === S.nav) { DT.rows = d.rows; renderDuty(); }
+  } catch (e) { UI.toast(e.message, 'err'); }
+}
+function renderDuty() {
+  const withImg = DT.rows.filter(r => r.fileId), noImg = DT.rows.filter(r => !r.fileId);
+  const c = st => DT.rows.filter(r => r.status === st).length;
+  const pend = withImg.filter(r => r.status === 'pending').length;
+  view(`<div class="sec-title"><h2>${ic('duty','hi')}ตรวจเวรประจำวัน</h2></div>
+    <div class="card pad"><label style="margin:0">วันที่<input type="date" value="${DT.date}" onchange="A.dutyDate(this.value)"></label>
+    <div class="row wrap mt"><span class="chip warn">รอตรวจ ${c('pending')}</span><span class="chip ok">สะอาด ${c('clean')}</span><span class="chip bad">ไม่สะอาด ${c('dirty')}</span><span class="chip">ยังไม่ส่ง ${c('none')}</span></div>
+    ${pend ? `<button class="btn ok block big mt" onclick="A.dutyAllClean()">✓ สะอาดทั้งหมด (${pend} คนที่รอตรวจ)</button>` : ''}</div>
+    ${withImg.length ? `<div class="sec-title"><h3>📸 ภาพที่นักเรียนส่ง</h3></div><div class="pgrid">${withImg.map(dutyCard).join('')}</div>` : ''}
+    ${noImg.length ? `<div class="sec-title"><h3>👥 เวรวันนี้ (ไม่มีภาพ)</h3></div><div class="list">${noImg.map(r => `<div class="mini"><div class="grow">${stuLine(r.username)}<div class="small">${statusChip(r.status)}</div></div>
+      <div class="acts"><button class="icbtn bad${r.status === 'dirty' ? ' on' : ''}" onclick="A.dutySet('${esc(r.username)}','dirty')">✗</button><button class="icbtn ok${r.status === 'clean' ? ' on' : ''}" onclick="A.dutySet('${esc(r.username)}','clean')">✓</button></div></div>`).join('')}</div>` : ''}
+    ${!DT.rows.length ? empty('ไม่มีเวรหรือการส่งภาพในวันนี้<br><span class="small">กำหนดวันเวรได้ที่เมนู นักเรียน</span>') : ''}`);
+}
+function dutyCard(r) {
+  return `<div class="card pcard ${r.status === 'clean' ? 'done-ok' : r.status === 'dirty' ? 'done-bad' : ''}">${imgTag(r.fileId)}
+    <div class="bd"><div>${stuLine(r.username)}</div><div class="row" style="margin-top:4px">${statusChip(r.status)}<span class="small muted">${timeOf(r.ts)} น.</span></div>${r.onDuty ? '' : '<div class="small muted">ไม่ใช่วันเวรปกติ</div>'}</div>
+    <div class="acts"><button class="btn bad" onclick="A.dutySet('${esc(r.username)}','dirty')" aria-label="ไม่สะอาด">✗</button><button class="btn ${r.status === 'clean' ? 'ok' : 'primary'}" onclick="A.dutySet('${esc(r.username)}','clean')">✓ สะอาด</button></div></div>`;
+}
+
+function dutyStudent() {
+  return load('dutyMy', {}, d => {
+    const days = String(d.dutyDay || '').split(',').filter(Boolean).map(x => DAYS[+x]);
+    const today = d.rows.find(r => r.date === d.today);
+    const wd = String(new Date(d.today + 'T12:00:00').getDay());
+    const isDuty = String(d.dutyDay || '').split(',').includes(wd);
+    view(`<div class="sec-title"><h2>${ic('duty','hi')}เวรของฉัน</h2></div>
+      <div class="card pad"><div class="row"><div class="grow"><div class="small muted">วันเวรของฉัน</div><div class="h" style="font-size:1.2rem">${days.length ? days.map(x => 'วัน' + x).join(', ') : 'ยังไม่ได้กำหนด'}</div></div>
+      <div style="text-align:right"><div class="small muted">สะอาดสะสม</div><div class="h" style="font-size:1.4rem;color:var(--sea)">${d.clean}/${d.target}</div></div></div></div>
+      <div class="card pad mt"><h3>วันนี้ ${thDate(d.today)}</h3>
+        <p class="small muted" style="margin:4px 0 12px">${isDuty ? 'วันนี้เป็นวันเวรของเธอ ถ่ายภาพหลังทำความสะอาดเสร็จนะ' : 'วันนี้ไม่ใช่วันเวรปกติ แต่ส่งภาพช่วยเพื่อนได้'}</p>
+        ${today ? `<div class="row mb">สถานะ: ${statusChip(today.status)}</div>` : ''}
+        ${today && today.status === 'clean' ? '<p class="center">🎉 ครูตรวจแล้ว สะอาดมาก!</p>' : `
+        <label class="photo-pick">📷 ${today ? 'ส่งภาพใหม่' : 'ถ่ายภาพ / เลือกภาพรายงานเวร'}<input type="file" accept="image/*" capture="environment" onchange="A.pickPhoto(this,'dutyPrev')"></label>
+        <img id="dutyPrev" class="preview hidden" alt="">
+        <button class="btn primary block big mt hidden" id="dutySend" onclick="A.dutySend(this)">ส่งรายงานเวร</button>`}
+      </div>
+      <div class="sec-title"><h3>ผลการตรวจเวร</h3></div>
+      <div class="list">${d.rows.map(r => `<div class="li"><span class="no">${r.status === 'clean' ? '✨' : r.status === 'dirty' ? '😕' : '⏳'}</span><div class="grow"><div class="t">${thDate(r.date, true)}</div>${r.note ? `<div class="s">${esc(r.note)}</div>` : ''}</div>${statusChip(r.status)}</div>`).join('') || empty('ยังไม่มีประวัติ')}</div>`);
+    A._photo = null;
+  });
+}
+
+/* ============================== กิจกรรม / กิจกรรมพิเศษ ============================== */
+const KIND_TH = { normal: 'กิจกรรม', special: 'กิจกรรมพิเศษ' };
+const KIND_IC = { normal: ic('act', 'in'), special: ic('special', 'in') };
+const KIND_ICN = { normal: 'act', special: 'special' };
+
+PAGES.act = (kind, id) => {
+  kind = kind === 'special' ? 'special' : 'normal';
+  if (isTeacher()) return id ? reviewPage(kind, id) : actTeacher(kind);
+  return actStudent(kind);
+};
+PAGES.review = (kind) => isTeacher() ? reviewPage(kind === 'special' ? 'special' : 'normal') : PAGES.home();
+
+function actTeacher(kind) {
+  return load('actList', { kind }, list => {
+    const pend = list.reduce((a, x) => a + x.pending, 0);
+    view(`<div class="sec-title"><h2>${ic(KIND_ICN[kind], 'hi')}${KIND_TH[kind]}</h2><button class="btn primary sm" onclick="A.actForm('${kind}')">+ เพิ่ม</button></div>
+      ${pend ? `<a class="card banner" href="#/review/${kind}"><span class="ic">📥</span><div class="grow"><b class="h">รออนุมัติ ${pend} รายการ</b><div class="small muted">แตะเพื่อตรวจทั้งหมดในหน้าเดียว</div></div><span class="btn sm ok">ตรวจเลย</span></a>` : ''}
+      ${list.map(a => `<div class="card acard"><div class="row"><h3 class="grow">${esc(a.title)}</h3>${a.pending ? `<span class="chip warn">รอตรวจ ${a.pending}</span>` : ''}</div>
+        <div class="small muted">${thDate(a.date)} · ${fx(a.points)} คะแนน${a.due ? ' · ส่งภายใน ' + thDate(a.due) : ''}</div>
+        ${a.question ? `<div class="small" style="margin-top:4px">❓ ${esc(a.question)}</div>` : ''}
+        <div class="prog"><i style="width:${a.students ? Math.round(a.sent / a.students * 100) : 0}%"></i></div>
+        <div class="small muted">ส่งแล้ว ${a.sent}/${a.students} คน · ผ่าน ${a.approved}</div>
+        <div class="row wrap mt"><a class="btn sm sea" href="#/act/${kind}/${a.id}">ตรวจงาน</a><button class="btn sm line" onclick="A.remind('${a.id}',this)">🔔 ทวงผ่าน LINE</button>
+          <button class="btn sm ghost right" onclick="A.actForm('${kind}','${a.id}')">✏️</button><button class="btn sm ghost" onclick="A.actDel('${a.id}','${kind}')">🗑️</button></div></div>`).join('') || empty('ยังไม่มี' + KIND_TH[kind] + '<br>กด “+ เพิ่ม” เพื่อสร้าง')}`);
+    A._acts = list;
+  });
+}
+
+const RV = { kind: 'normal', id: '', tab: 'pending', subs: [], missing: [], activity: null, queue: [], timer: 0 };
+async function reviewPage(kind, id) {
+  Object.assign(RV, { kind, id: id || '', tab: 'pending' });
+  const nav = S.nav, data = id ? { activityId: id } : { kind, status: 'pending' };
+  const key = 'actSubs' + JSON.stringify(data), hit = S.cache.get(key);
+  if (hit) { Object.assign(RV, { subs: hit.subs, missing: hit.missing || [], activity: hit.activity }); renderReview(); } else skeleton();
+  try {
+    const d = await api('actSubs', data);
+    S.cache.set(key, d);
+    if (nav === S.nav) { Object.assign(RV, { subs: d.subs, missing: d.missing || [], activity: d.activity || null }); renderReview(); }
+  } catch (e) { UI.toast(e.message, 'err'); }
+}
+function renderReview() {
+  const all = RV.subs, pend = all.filter(s => s.status === 'pending');
+  const list = RV.tab === 'missing' ? [] : all.filter(s => s.status === RV.tab);
+  const title = RV.activity ? esc(RV.activity.title) : `รออนุมัติ${KIND_TH[RV.kind]}`;
+  let h = `<div class="sec-title"><a class="btn ghost sm" href="#/act/${RV.kind}">‹ กลับ</a><h2>${title}</h2></div>`;
+  if (RV.activity) {
+    h += `<div class="small muted mb">${RV.activity.question ? '❓ ' + esc(RV.activity.question) + '<br>' : ''}${fx(RV.activity.points)} คะแนน${RV.activity.due ? ' · ส่งภายใน ' + thDate(RV.activity.due) : ''}</div>`;
+    h += seg([['pending', `รอตรวจ ${pend.length}`], ['approved', `ผ่าน ${all.filter(s => s.status === 'approved').length}`], ['rejected', `ไม่ผ่าน ${all.filter(s => s.status === 'rejected').length}`], ['missing', `ยังไม่ส่ง ${RV.missing.length}`]], RV.tab, 'A.rvTab');
+  }
+  if (RV.tab === 'pending' && pend.length > 1) h += `<button class="btn ok block big mb" id="rvAllBtn" onclick="A.rvAll()">✓ อนุมัติทั้งหมด ${pend.length} รายการ</button>`;
+  if (RV.tab === 'missing') {
+    h += RV.missing.length ? `<button class="btn line block big mb" onclick="A.remind('${RV.id}',this)">🔔 ทวงงานผ่าน LINE OA (${RV.missing.length} คน)</button>
+      <div class="list">${RV.missing.map(u => `<div class="li"><span class="no">${esc(stu(u).no)}</span><div class="grow t">${esc(stu(u).firstName)} <span class="muted small">${esc(stu(u).nickname)}</span></div></div>`).join('')}</div>` : empty('ทุกคนส่งงานแล้ว 🎉');
+  } else {
+    h += list.length ? `<div class="pgrid">${list.map(rvCard).join('')}</div>` : empty(RV.tab === 'pending' ? 'ไม่มีงานรอตรวจ เยี่ยมมาก! 🎉' : 'ยังไม่มีรายการ');
+  }
+  view(h);
+}
+function rvCard(s) {
+  return `<div class="card pcard ${s.status === 'approved' ? 'done-ok' : s.status === 'rejected' ? 'done-bad' : ''}" id="rv_${s.id}">${imgTag(s.fileId)}
+    <div class="bd"><div>${stuLine(s.username)}</div>
+      <div class="row" style="margin-top:3px">${statusChip(s.status)}<span class="small muted">${thDate(s.ts).replace(/ \d{4}$/, '')} ${timeOf(s.ts)}</span></div>
+      ${RV.id ? '' : `<div class="small" style="color:var(--sea);margin-top:3px">${KIND_IC[RV.kind]} ${esc(s.title)}</div>`}
+      ${s.answer ? `<div class="ans" onclick="this.classList.toggle('open')">${esc(s.answer)}</div>` : ''}</div>
+    <div class="acts"><button class="btn bad" onclick="A.rv('${s.id}','rejected')" aria-label="ไม่ผ่าน">✗</button><button class="btn ${s.status === 'approved' ? 'ok' : 'primary'}" onclick="A.rv('${s.id}','approved')">✓ ผ่าน +${fx(s.maxPoints)}</button></div></div>`;
+}
+
+function actStudent(kind) {
+  return load('actList', { kind }, list => {
+    A._acts = list;
+    view(`<div class="sec-title"><h2>${ic(KIND_ICN[kind], 'hi')}${KIND_TH[kind]}</h2></div>` + (list.map(a => {
+      const m = a.my, st = m ? m.status : 'none';
+      return `<div class="card acard"><div class="row"><h3 class="grow">${esc(a.title)}</h3>${statusChip(st)}</div>
+        <div class="small muted">${thDate(a.date)} · ${fx(a.points)} คะแนน${a.due ? ' · ส่งภายใน ' + thDate(a.due) : ''}</div>
+        ${a.detail ? `<p style="margin:8px 0 0;white-space:pre-wrap">${esc(a.detail)}</p>` : ''}
+        ${a.question ? `<div class="ans" style="margin-top:8px">❓ ${esc(a.question)}</div>` : ''}
+        ${m && m.status === 'approved' ? `<p class="center" style="margin:10px 0 0">🎉 ได้รับ ${fx(m.points)} คะแนน</p>` : ''}
+        ${m && m.note ? `<p class="small" style="color:var(--bad)">ครู: ${esc(m.note)}</p>` : ''}
+        ${!m || m.status !== 'approved' ? `<button class="btn ${m ? '' : 'primary'} block mt" onclick="A.submitForm('${a.id}')">${m ? (m.status === 'rejected' ? '🔁 ส่งใหม่' : '✏️ แก้ไขงานที่ส่ง') : '📤 ส่งงาน'}</button>` : ''}</div>`;
+    }).join('') || empty('ยังไม่มี' + KIND_TH[kind])));
+  });
+}
+
+/* ============================== คะแนนและเกรด ============================== */
+let SC = null;
+PAGES.score = () => {
+  if (!isTeacher()) return load('scoreCompute', {}, d => {
+    const r = d.rows[0];
+    if (!r) return view(empty('ยังไม่มีข้อมูลคะแนน'));
+    const W = d.weights, part = (icon, l, v, w, sub) => `<div class="b"><div class="row">${icBadge(icon, 'sm')}<span>${l}</span><b class="right">${fx(v)}/${fx(w)}</b></div><div class="prog"><i style="width:${w ? Math.min(100, v / w * 100) : 0}%"></i></div><div class="small muted">${sub}</div></div>`;
+    view(`<div class="sec-title"><h2>${ic('score','hi')}คะแนนของฉัน</h2></div>
+      <div class="card pad center"><div class="small muted">คะแนนรวม</div><div class="big-grade">${fx(r.total)}<span style="font-size:1.2rem" class="muted">/${fx(d.wsum)}</span></div><div class="mt">เกรด <span class="grade ${gradeCls(r.grade)}">${esc(r.grade)}</span></div></div>
+      <div class="card pad mt bars">
+        ${part('saving', 'ออมเงิน', r.saving, W.saving, `ออมครบ ${r.detail.savingCovered}/${r.detail.savingDays} วัน`)}
+        ${part('duty', 'ทำเวร', r.duty, W.duty, `สะอาด ${r.detail.dutyClean}/${d.targets.duty} ครั้ง`)}
+        ${part('act', 'กิจกรรม', r.act, W.act, `ได้ ${fx(r.detail.actEarned)}/${fx(d.targets.act)} คะแนน`)}
+        ${part('special', 'กิจกรรมพิเศษ', r.special, W.special, `ได้ ${fx(r.detail.specialEarned)}/${fx(d.targets.special)} คะแนน`)}
+      </div>`);
+  });
+  view(`<div class="sec-title"><h2>${ic('score','hi')}คะแนนและเกรด</h2>${isAdmin() ? `<a class="btn sm ghost" href="#/settings">${ic('settings', 'in')} ตั้งค่า</a>` : ''}</div>
+    <div class="card pad"><p class="small muted" style="margin-top:0">ระบบรวมคะแนนจาก ออมเงิน · ทำเวร · กิจกรรม · กิจกรรมพิเศษ ตามสัดส่วนที่ครูแอดมินตั้งไว้ แล้วตัดเกรดอัตโนมัติ</p>
+    <button class="btn primary block big" onclick="A.computeGrades(this)">🧮 คำนวณคะแนนและตัดเกรด</button></div><div id="scoreOut" class="mt"></div>`);
+  if (SC) renderScore();
+};
+function gradeCls(g) { return +g === 0 ? 'g0' : +g < 2 ? 'g1' : ''; }
+function renderScore() {
+  const d = SC, W = d.weights, out = $('#scoreOut');
+  if (!out) return;
+  const dist = {};
+  d.rows.forEach(r => { dist[r.grade] = (dist[r.grade] || 0) + 1; });
+  out.innerHTML = `<div class="row wrap mb"><button class="btn sm ok" onclick="A.exportXlsx()">📊 ส่งออก Excel</button><button class="btn sm bad" onclick="A.exportPdf(this)">📄 ส่งออก PDF</button><span class="small muted right">คำนวณเมื่อ ${timeOf(d.at)} น.</span></div>
+    <div class="row wrap mb">${d.scale.map(([, g]) => `<span class="chip">${g}: ${dist[g] || 0} คน</span>`).join('')}</div>
+    <div class="tbl-wrap"><table><thead><tr><th>เลขที่</th><th class="l">ชื่อ</th><th>ออม<br>${fx(W.saving)}</th><th>เวร<br>${fx(W.duty)}</th><th>กิจกรรม<br>${fx(W.act)}</th><th>พิเศษ<br>${fx(W.special)}</th><th>รวม<br>${fx(d.wsum)}</th><th>เกรด</th></tr></thead>
+    <tbody>${d.rows.map(r => `<tr><td>${esc(r.no)}</td><td class="l">${esc(r.firstName)}</td><td>${fx(r.saving)}</td><td>${fx(r.duty)}</td><td>${fx(r.act)}</td><td>${fx(r.special)}</td><td><b>${fx(r.total)}</b></td><td><span class="grade ${gradeCls(r.grade)}">${esc(r.grade)}</span></td></tr>`).join('')}</tbody></table></div>`;
+}
+
+/* ============================== นักเรียน & ครู ============================== */
+const ST = { tab: 'stu', list: [] };
+PAGES.students = (tab) => {
+  if (!isTeacher()) return PAGES.home();
+  ST.tab = tab || ST.tab;
+  if (ST.tab === 'bulk') return renderBulk();
+  return load('usersList', {}, list => { ST.list = list; renderUsers(); });
+};
+function renderUsers() {
+  const tabs = [['stu', 'นักเรียน'], ['tea', 'ครู']]; if (isAdmin()) tabs.push(['bulk', '+ เพิ่มหลายคน']);
+  const stus = ST.list.filter(u => u.role === 'student'), teas = ST.list.filter(u => u.role !== 'student');
+  const rows = ST.tab === 'tea' ? teas : stus;
+  view(`<div class="sec-title"><h2>${ic('students','hi')}จัดการผู้ใช้</h2>${isAdmin() ? `<button class="btn sm primary" onclick="A.userForm(null,'${ST.tab === 'tea' ? 'teacher' : 'student'}')">+ เพิ่ม</button>` : ''}</div>
+    ${seg(tabs, ST.tab, 'A.stTab')}
+    ${ST.tab === 'stu' ? `<p class="small muted" style="margin:-4px 4px 10px">${stus.length} คน · แตะชื่อเพื่อกำหนดหัวหน้าห้อง/รองฯ และวันเวร</p>` : ''}
+    <div class="list">${rows.map(u => `<div class="li${isAdmin() ? ' tap' : ''}" ${isAdmin() ? `onclick="A.userForm('${esc(u.username)}')"` : ''}>
+      <span class="no">${u.role === 'student' ? esc(u.no) : u.role === 'admin' ? '⭐' : '👩‍🏫'}</span>
+      <div class="grow"><div class="t">${esc(u.firstName)} ${u.nickname ? `<span class="muted small">(${esc(u.nickname)})</span>` : ''} ${u.active ? '' : '<span class="chip bad">ปิดใช้งาน</span>'}</div>
+      <div class="s">${esc(u.username)}${u.classRole ? ` · <span class="chip info">${CLASSROLE_TH[u.classRole]}</span>` : ''}${u.role !== 'student' ? ' · ' + ROLE_TH[u.role] : ''}${u.dutyDay ? ' · เวร ' + String(u.dutyDay).split(',').map(x => DAYS[+x]).join(',') : ''}</div></div>
+      ${isAdmin() ? '<span class="muted">›</span>' : ''}</div>`).join('') || empty('ยังไม่มีรายชื่อ')}</div>`);
+}
+function renderBulk() {
+  view(`<div class="sec-title"><h2>${ic('students','hi')}เพิ่มนักเรียนทีละหลายคน</h2></div>${seg([['stu', 'นักเรียน'], ['tea', 'ครู'], ['bulk', '+ เพิ่มหลายคน']], 'bulk', 'A.stTab')}
+    <div class="card pad"><p class="small" style="margin-top:0">คัดลอกจาก Excel/Google Sheets วางได้เลย <b>1 บรรทัด = 1 คน</b> เรียงคอลัมน์:<br>
+    <code>เลขที่ | ชื่อจริง-นามสกุล | ชื่อเล่น | ชื่อผู้ใช้ (เช่น รหัสนักเรียน)</code><br>
+    <span class="muted">ระบบตั้ง <b>รหัสผ่าน = ชื่อผู้ใช้</b> ให้อัตโนมัติ · คั่นด้วยแท็บหรือจุลภาค</span></p>
+    <textarea id="bulkText" rows="8" placeholder="1&#9;ด.ช.สมชาย ใจดี&#9;ชาย&#9;65001&#10;2&#9;ด.ญ.สมหญิง รักเรียน&#9;หญิง&#9;65002" oninput="A.bulkPreview()"></textarea>
+    <div id="bulkPrev" class="mt"></div></div>`);
+}
+function parseBulk(text) {
+  return text.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => {
+    const p = (l.includes('\t') ? l.split('\t') : l.split(',')).map(x => x.trim());
+    return { no: p[0] || '', firstName: p[1] || '', nickname: p[2] || '', username: p[3] || '' };
+  }).filter(r => r.firstName && r.username && !/^เลขที่$/.test(r.no));
+}
+
+/* ============================== ตั้งค่า ============================== */
+PAGES.settings = () => {
+  if (!isAdmin()) return PAGES.home();
+  return load('settingsGet', {}, s => {
+    let scale = []; try { scale = JSON.parse(s.gradeScale); } catch (e) {}
+    const groups = String(s.detectedGroups || '').split(',').filter(Boolean);
+    view(`<div class="sec-title"><h2>${ic('settings','hi')}ตั้งค่าระบบ</h2></div>
+    <form id="setForm" onsubmit="A.saveSettings(event)">
+      <div class="card pad"><h3 class="mb">🏫 ข้อมูลห้องเรียน</h3>
+        <label>ชื่อโรงเรียน<input name="schoolName" value="${esc(s.schoolName)}"></label>
+        <div class="grid2"><label>ห้อง<input name="roomName" value="${esc(s.roomName)}" placeholder="ม.4/1"></label><label>ภาคเรียน<input name="term" value="${esc(s.term)}" placeholder="2/2569"></label></div>
+        <label style="margin:0">ลิงก์เว็บแอป (ใช้เป็นปุ่มในการ์ด LINE)<input name="appUrl" value="${esc(s.appUrl)}" placeholder="https://xxx.github.io/nong-polamuang/"></label>
+      </div>
+      <div class="card pad"><h3 class="mb">🏆 สัดส่วนคะแนน</h3>
+        <div class="grid2"><label>🐷 ออมเงิน<input name="w_saving" type="number" inputmode="decimal" value="${esc(s.w_saving)}"></label><label>🧹 ทำเวร<input name="w_duty" type="number" inputmode="decimal" value="${esc(s.w_duty)}"></label>
+        <label>📌 กิจกรรม<input name="w_act" type="number" inputmode="decimal" value="${esc(s.w_act)}"></label><label>⭐ กิจกรรมพิเศษ<input name="w_special" type="number" inputmode="decimal" value="${esc(s.w_special)}"></label></div>
+        <div class="grid2"><label>เวรสะอาดกี่ครั้งได้เต็ม<input name="t_duty" type="number" inputmode="numeric" value="${esc(s.t_duty)}"></label><label>กิจกรรมพิเศษกี่คะแนนได้เต็ม <span class="small">(0=รวมทุกกิจกรรม)</span><input name="t_special" type="number" inputmode="numeric" value="${esc(s.t_special)}"></label></div>
+        <p class="small muted" style="margin:0">ออมเงิน = สัดส่วนวันที่ออมครบ · กิจกรรม = คะแนนที่ได้ ÷ คะแนนรวมทุกกิจกรรม</p>
+        <h3 class="mt mb">📊 เกณฑ์ตัดเกรด (ร้อยละขั้นต่ำ)</h3>
+        <div class="grid2" style="grid-template-columns:repeat(4,1fr)">${scale.map(([m, g], i) => `<label>เกรด ${esc(g)}<input data-g="${esc(g)}" name="gs${i}" type="number" inputmode="decimal" value="${m}"></label>`).join('')}</div>
+      </div>
+      <div class="card pad"><h3 class="mb">💬 LINE OA</h3>
+        <label>Channel Access Token ${s.lineTokenSet ? '<span class="chip ok">ตั้งค่าแล้ว</span>' : '<span class="chip warn">ยังไม่ตั้ง</span>'}<input name="lineToken" placeholder="${s.lineTokenSet ? esc(s.lineToken) + ' (เว้นว่าง=ใช้ค่าเดิม)' : 'วาง Channel access token (long-lived)'}" autocomplete="off"></label>
+        <label>ส่งถึง (Group ID / User ID) <span class="small">เว้นว่าง = Broadcast ถึงเพื่อนทุกคนของ OA</span><input name="lineTo" value="${esc(s.lineTo)}" placeholder="Cxxxxxxxx..."></label>
+        ${groups.length ? `<div class="small muted">กลุ่มที่ตรวจพบจาก Webhook (แตะเพื่อเลือก):</div><div class="row wrap" style="margin:6px 0 10px">${groups.map(g => `<button type="button" class="chip info" onclick="document.querySelector('[name=lineTo]').value='${esc(g)}'">${esc(g.slice(0, 10))}…</button>`).join('')}</div>` : ''}
+        <button type="button" class="btn line sm" onclick="A.lineTest(this)">ส่งการ์ดทดสอบ</button>
+      </div>
+      <button class="btn primary block big mt" type="submit">💾 บันทึกการตั้งค่า</button>
+    </form>`);
+  });
+};
+
+/* ============================== บัญชี / เมนู ============================== */
+PAGES.me = () => {
+  const u = S.user;
+  const link = (h, icon, t) => `<a class="li tap" href="${h}" style="text-decoration:none;color:inherit">${icBadge(icon, 'sm')}<div class="grow t">${t}</div><span class="muted">›</span></a>`;
+  view(`<div class="card pad row"><div class="avatar" style="margin:0;width:56px;height:56px;font-size:1.4rem">${esc((u.nickname || u.firstName).charAt(0))}</div>
+    <div class="grow"><h3>${esc(u.firstName)}</h3><div class="small muted">${esc(u.username)} · ${ROLE_TH[u.role]}${u.classRole ? ' · ' + CLASSROLE_TH[u.classRole] : ''}</div></div></div>
+    <div class="sec-title"><h3>เมนู</h3></div>
+    <div class="list">
+      ${link('#/act/special', 'special', 'กิจกรรมพิเศษ')}
+      ${link('#/score', 'score', isTeacher() ? 'คะแนนและเกรด' : 'คะแนนของฉัน')}
+      ${isTeacher() ? link('#/ledger', 'ledger', 'รายรับ-รายจ่าย') + link('#/students', 'students', 'นักเรียนและครู') : ''}
+      ${isAdmin() ? link('#/settings', 'settings', 'ตั้งค่าระบบ') : ''}
+    </div>
+    <div class="sec-title"><h3>เปลี่ยนรหัสผ่าน</h3></div>
+    <form class="card pad" onsubmit="A.changePw(event)"><label>รหัสผ่านเดิม<input name="o" type="password" required></label><label>รหัสผ่านใหม่<input name="n" type="password" required></label><button class="btn primary block">บันทึกรหัสใหม่</button></form>
+    <button class="btn bad block mt" onclick="A.logout()">${ic('logout', 'in')} ออกจากระบบ</button>
+    <div class="card pad mt center"><img src="assets/logo-512.png" alt="" style="width:72px"><h3>น้องพลเมืองดี</h3>
+      <p class="small muted" style="margin:4px 0 0">ระบบบันทึกคะแนนรายวิชาหน้าที่พลเมือง<br>${esc(S.settings.schoolName || '')}</p>
+      <p class="small" style="margin:10px 0 0">พัฒนาโดย <b>นางสาวตรีทิพพา แก้วหานาม</b><br>ครู โรงเรียนพิทยาลงกรณ์พิทยาคม</p></div>`);
+};
+
+/* ============================== actions ============================== */
+const A = {
+  _photo: null, _acts: [],
+  logout() { if (UI.confirm('ออกจากระบบ?')) logout(); },
+  demoLogin(u, p) { const f = $('#loginForm'); f.username.value = u; f.password.value = p; f.requestSubmit(); },
+
+  async changePw(e) {
+    e.preventDefault();
+    try { const d = await api('changePassword', { oldPassword: e.target.o.value, newPassword: e.target.n.value }); S.token = d.token; store('npd_token', d.token); e.target.reset(); UI.toast('เปลี่ยนรหัสผ่านแล้ว', 'ok'); }
+    catch (err) { UI.toast(err.message, 'err'); }
+  },
+
+  /* ----- saving ----- */
+  svTab(t) { SV.tab = t; PAGES.saving(t); },
+  svDate(v) { if (v) savingRecord(v); },
+  svOpenDay(date) { SV.tab = 'record'; savingRecord(date); },
+  svAmount(v) { SV.amount = num(v); $('#svList').innerHTML = SV.rows.map((r, i) => svRow(r, i)).join(''); svSum(); },
+  svToggle(i) { const r = SV.rows[i]; r.paid = !r.paid; $('#sv' + i).outerHTML = svRow(r, i); svSum(); },
+  svExtra(i, v) {
+    SV.rows[i].extra = Math.max(0, num(v));
+    const el = $('#sv' + i), tmp = document.createElement('div'); tmp.innerHTML = svRow(SV.rows[i], i);
+    $('.s', el).innerHTML = $('.s', tmp).innerHTML; svSum();
+  },
+  svAll(on) { const amt = num(SV.amount); SV.rows.forEach(r => { r.paid = on ? !(r.carry >= amt && amt > 0) : false; }); $('#svList').innerHTML = SV.rows.map((r, i) => svRow(r, i)).join(''); svSum(); },
+  async svSave(btn) {
+    if (!(SV.amount >= 0)) return UI.toast('กรอกยอดเก็บ', 'err');
+    btn.disabled = true;
+    try {
+      const d = await api('savingSave', { date: SV.date, amount: SV.amount, note: SV.note, records: SV.rows.map(r => ({ username: r.username, paid: r.paid, extra: num(r.extra) })) });
+      bust('savingDays', 'savingSummary', 'savingMy', 'ledgerList', 'dashboard', 'scoreCompute');
+      UI.toast(`บันทึกการออม ${thDate(SV.date)} แล้ว ✓`, 'ok');
+      SV.day = SV.day || { id: d.dayId };
+      savingRecord(SV.date);
+    } catch (e) { UI.toast(e.message, 'err'); btn.disabled = false; }
+  },
+  async svDelDay(id, date) {
+    if (!UI.confirm('ลบการเก็บออมวันที่ ' + thDate(date) + ' ทั้งหมด?')) return;
+    try { await api('savingDeleteDay', { dayId: id }); bust('saving', 'ledgerList', 'dashboard'); UI.toast('ลบแล้ว'); savingHistory(); } catch (e) { UI.toast(e.message, 'err'); }
+  },
+  async svPerson(u) {
+    UI.open(`<div class="sheet-head"><h3>${stuLine(u)}</h3><button class="btn ghost" onclick="UI.close()">✕</button></div><div class="skel"></div>`);
+    try { const d = await api('savingMy', { username: u }); $('#sheetBody').innerHTML = `<div class="sheet-head"><h3>${stuLine(u)}</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>` + savingHistHtml(d); }
+    catch (e) { UI.toast(e.message, 'err'); }
+  },
+
+  /* ----- ledger ----- */
+  ledgerForm() {
+    UI.open(`<div class="sheet-head"><h3>เพิ่มรายรับ/รายจ่าย</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>
+      <form onsubmit="A.ledgerAdd(event)"><div class="seg" id="lgType"><button type="button" class="on" data-v="expense" onclick="A.lgType(this)">📤 รายจ่าย</button><button type="button" data-v="income" onclick="A.lgType(this)">📥 รายรับ</button></div>
+      <label>จำนวนเงิน (บาท)<input name="amount" type="number" inputmode="decimal" min="0" step="any" required autofocus></label>
+      <label>รายการ<input name="desc" placeholder="เช่น ซื้ออุปกรณ์ทำความสะอาด" required></label>
+      <label>วันที่<input name="date" type="date" value="${S.today}"></label>
+      <button class="btn primary block big">บันทึก</button></form>`);
+  },
+  lgType(b) { b.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); },
+  async ledgerAdd(e) {
+    e.preventDefault(); const f = e.target;
+    const type = $('#lgType .on').dataset.v;
+    try { await api('ledgerAdd', { entry: { type, amount: f.amount.value, desc: f.desc.value, date: f.date.value } }); UI.close(); bust('ledgerList'); UI.toast('บันทึกแล้ว ✓', 'ok'); PAGES.ledger(); }
+    catch (err) { UI.toast(err.message, 'err'); }
+  },
+  async ledgerDel(id) {
+    if (!UI.confirm('ลบรายการนี้?')) return;
+    try { await api('ledgerDelete', { id }); bust('ledgerList'); PAGES.ledger(); } catch (e) { UI.toast(e.message, 'err'); }
+  },
+
+  /* ----- duty ----- */
+  dutyDate(v) { if (v) dutyTeacher(v); },
+  dutySet(u, status) {
+    const r = DT.rows.find(x => x.username === u); if (!r) return;
+    const prev = r.status;
+    r.status = r.status === status ? (r.fileId ? 'pending' : 'none') : status;
+    renderDuty();
+    A._dutySend([{ username: u, status: r.status === 'none' ? 'pending' : r.status }], () => { r.status = prev; renderDuty(); });
+  },
+  dutyAllClean() {
+    const items = DT.rows.filter(r => r.fileId && r.status === 'pending');
+    items.forEach(r => { r.status = 'clean'; });
+    renderDuty();
+    A._dutySend(items.map(r => ({ username: r.username, status: 'clean' })), () => dutyTeacher(DT.date));
+  },
+  async _dutySend(items, undo) {
+    try { await api('dutyCheck', { date: DT.date, items }); bust('dashboard', 'scoreCompute'); S.cache.set('dutyList' + JSON.stringify({ date: DT.date }), { date: DT.date, rows: DT.rows }); }
+    catch (e) { UI.toast(e.message, 'err'); undo(); }
+  },
+  async pickPhoto(input, prevId) {
+    const f = input.files && input.files[0]; if (!f) return;
+    try {
+      A._photo = await compressImage(f);
+      const p = $('#' + prevId); p.src = A._photo; p.classList.remove('hidden');
+      const send = $('#dutySend') || $('#subSend'); if (send) send.classList.remove('hidden');
+    } catch (e) { UI.toast(e.message, 'err'); }
+  },
+  async dutySend(btn) {
+    if (!A._photo) return UI.toast('กรุณาเลือกภาพ', 'err');
+    btn.disabled = true; btn.textContent = 'กำลังส่ง...';
+    try { await api('dutyReport', { image: A._photo }); A._photo = null; bust('dutyMy', 'dashboard'); UI.toast('ส่งรายงานเวรแล้ว รอครูตรวจนะ ✓', 'ok'); dutyStudent(); }
+    catch (e) { UI.toast(e.message, 'err'); btn.disabled = false; btn.textContent = 'ส่งรายงานเวร'; }
+  },
+
+  /* ----- activities ----- */
+  actForm(kind, id) {
+    const a = id ? A._acts.find(x => x.id === id) || {} : {};
+    UI.open(`<div class="sheet-head"><h3>${id ? 'แก้ไข' : 'เพิ่ม'}${KIND_TH[kind]}</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>
+      <form onsubmit="A.actSave(event,'${kind}','${id || ''}')">
+      <label>ชื่อกิจกรรม<input name="title" value="${esc(a.title)}" required placeholder="เช่น ร่วมกิจกรรมหน้าเสาธง"></label>
+      <label>รายละเอียด<textarea name="detail" rows="3" placeholder="อธิบายสิ่งที่ต้องทำ (ไม่บังคับ)">${esc(a.detail)}</textarea></label>
+      <label>คำถามให้นักเรียนตอบ<input name="question" value="${esc(a.question)}" placeholder="เช่น ได้เรียนรู้อะไรจากกิจกรรมนี้"></label>
+      <div class="grid2"><label>คะแนน<input name="points" type="number" inputmode="decimal" min="0" step="any" value="${a.points ?? 1}" required></label>
+      <label>ส่งภายใน<input name="due" type="date" value="${esc(a.due || '')}"></label></div>
+      ${id ? '' : '<label class="row" style="color:var(--text)"><input type="checkbox" name="notify" checked> แจ้งเตือนผ่าน LINE OA “อย่าลืมส่งงานกิจกรรมนะ”</label>'}
+      <button class="btn primary block big">${id ? 'บันทึก' : 'สร้างกิจกรรม'}</button></form>`);
+  },
+  async actSave(e, kind, id) {
+    e.preventDefault(); const f = e.target, b = $('button.primary', f); b.disabled = true;
+    try {
+      const d = await api('actSave', { activity: { id: id || undefined, kind, title: f.title.value, detail: f.detail.value, question: f.question.value, points: f.points.value, due: f.due.value, notify: f.notify ? f.notify.checked : false } });
+      UI.close(); bust('actList', 'dashboard', 'scoreCompute');
+      UI.toast(d.line === 'sent' ? 'สร้างแล้ว และแจ้งเตือน LINE แล้ว ✓' : d.line ? 'สร้างแล้ว แต่ ' + d.line : 'บันทึกแล้ว ✓', d.line && d.line !== 'sent' ? 'err' : 'ok');
+      actTeacher(kind);
+    } catch (err) { UI.toast(err.message, 'err'); b.disabled = false; }
+  },
+  async actDel(id, kind) {
+    if (!UI.confirm('ลบกิจกรรมนี้? (งานที่ส่งแล้วจะไม่นำมาคิดคะแนน)')) return;
+    try { await api('actDelete', { id }); bust('actList', 'actSubs', 'dashboard', 'scoreCompute'); actTeacher(kind); } catch (e) { UI.toast(e.message, 'err'); }
+  },
+  async remind(id, btn) {
+    if (!UI.confirm('ส่งการ์ดทวงงานพร้อมรายชื่อคนที่ยังไม่ส่งไปที่ LINE OA?')) return;
+    btn.disabled = true;
+    try { const d = await api('actRemind', { activityId: id }); UI.toast(`ส่งการ์ดทวงงานแล้ว (${d.count} คน) 🔔`, 'ok'); }
+    catch (e) { UI.toast(e.message, 'err'); }
+    btn.disabled = false;
+  },
+  submitForm(id) {
+    const a = A._acts.find(x => x.id === id); if (!a) return;
+    A._photo = null;
+    UI.open(`<div class="sheet-head"><h3>${esc(a.title)}</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>
+      ${a.question ? `<div class="ans mb">❓ ${esc(a.question)}</div>` : ''}
+      <label>คำตอบของฉัน<textarea id="subAns" rows="4" placeholder="พิมพ์คำตอบ...">${esc(a.my ? a.my.answer : '')}</textarea></label>
+      <label class="photo-pick">📷 แนบภาพร่วมกิจกรรม<input type="file" accept="image/*" onchange="A.pickPhoto(this,'subPrev')"></label>
+      <img id="subPrev" class="preview ${a.my && a.my.fileId ? '' : 'hidden'}" src="${a.my && a.my.fileId ? esc(imgUrl(a.my.fileId)) : ''}" alt="">
+      <button class="btn primary block big mt" id="subSend" onclick="A.submit('${a.id}',this)">📤 ส่งงาน</button>`);
+  },
+  async submit(id, btn) {
+    const ans = $('#subAns').value.trim();
+    if (!ans && !A._photo) return UI.toast('กรุณาตอบคำถามหรือแนบภาพ', 'err');
+    btn.disabled = true; btn.textContent = 'กำลังส่ง...';
+    try {
+      await api('actSubmit', { activityId: id, answer: ans, image: A._photo || undefined });
+      A._photo = null; UI.close(); bust('actList', 'dashboard'); UI.toast('ส่งงานแล้ว รอครูอนุมัตินะ ✓', 'ok'); route();
+    } catch (e) { UI.toast(e.message, 'err'); btn.disabled = false; btn.textContent = '📤 ส่งงาน'; }
+  },
+
+  /* ----- review (อนุมัติแบบเร็ว: กดแล้วเปลี่ยนทันที ส่งเป็นชุด) ----- */
+  rvTab(t) { RV.tab = t; renderReview(); },
+  rv(id, status) {
+    const s = RV.subs.find(x => x.id === id); if (!s) return;
+    s.status = s.status === status ? 'pending' : status;
+    A._rvQueue({ id, status: s.status });
+    const el = $('#rv_' + id);
+    if (el) { const t = document.createElement('div'); t.innerHTML = rvCard(s); el.replaceWith(t.firstElementChild); }
+    if (RV.id) return renderReview(); // อัปเดตตัวเลขในแท็บ
+    const n = RV.subs.filter(x => x.status === 'pending').length, b = $('#rvAllBtn');
+    if (b) { b.textContent = `✓ อนุมัติทั้งหมด ${n} รายการ`; b.classList.toggle('hidden', n < 2); }
+  },
+  rvAll() {
+    const pend = RV.subs.filter(s => s.status === 'pending');
+    if (!UI.confirm(`อนุมัติทั้งหมด ${pend.length} รายการ?`)) return;
+    pend.forEach(s => { s.status = 'approved'; A._rvQueue({ id: s.id, status: 'approved' }); });
+    renderReview();
+  },
+  _rvQueue(item) {
+    RV.queue = RV.queue.filter(x => x.id !== item.id); RV.queue.push(item);
+    clearTimeout(RV.timer);
+    RV.timer = setTimeout(async () => {
+      const items = RV.queue.splice(0);
+      try { await api('actReview', { items }); bust('actList', 'actSubs', 'dashboard', 'scoreCompute'); UI.toast(`บันทึกผลตรวจ ${items.length} รายการ ✓`, 'ok'); }
+      catch (e) { UI.toast(e.message, 'err'); route(); }
+    }, 700);
+  },
+
+  /* ----- score ----- */
+  async computeGrades(btn) {
+    btn.disabled = true;
+    try { SC = await api('scoreCompute'); renderScore(); UI.toast('ตัดเกรดเรียบร้อย ✓', 'ok'); } catch (e) { UI.toast(e.message, 'err'); }
+    btn.disabled = false;
+  },
+  async exportXlsx() {
+    try {
+      await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+      const d = SC, W = d.weights, st = S.settings;
+      const aoa = [['สรุปคะแนนรายวิชาหน้าที่พลเมือง'], [`${st.schoolName || ''} ${st.roomName || ''} ${st.term ? 'ภาคเรียน ' + st.term : ''}`], [],
+        ['เลขที่', 'ชื่อ-นามสกุล', 'ชื่อเล่น', `ออมเงิน (${W.saving})`, `ทำเวร (${W.duty})`, `กิจกรรม (${W.act})`, `กิจกรรมพิเศษ (${W.special})`, `รวม (${d.wsum})`, 'เกรด']];
+      d.rows.forEach(r => aoa.push([num(r.no) || r.no, r.firstName, r.nickname, r.saving, r.duty, r.act, r.special, r.total, r.grade]));
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws['!cols'] = [{ wch: 7 }, { wch: 28 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 10 }, { wch: 7 }];
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'คะแนน');
+      XLSX.writeFile(wb, `คะแนนหน้าที่พลเมือง_${st.roomName || ''}.xlsx`);
+    } catch (e) { UI.toast(e.message, 'err'); }
+  },
+  async exportPdf(btn) {
+    btn.disabled = true;
+    try {
+      await loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js');
+      const d = SC, W = d.weights, st = S.settings;
+      const td = 'border:1px solid #9bb;padding:5px 6px;text-align:center';
+      const html = `<div style="font-family:Sarabun,sans-serif;color:#10283A;padding:6px 4px;font-size:12px">
+        <div style="text-align:center;margin-bottom:10px"><img src="assets/logo-512.png" style="width:56px"><div style="font:600 18px Mitr,Sarabun">สรุปคะแนนรายวิชาหน้าที่พลเมือง</div>
+        <div>${esc(st.schoolName || '')} ${esc(st.roomName || '')} ${st.term ? 'ภาคเรียน ' + esc(st.term) : ''}</div></div>
+        <table style="border-collapse:collapse;width:100%"><thead><tr style="background:#D7F5EA">
+        <th style="${td}">เลขที่</th><th style="${td};text-align:left">ชื่อ-นามสกุล</th><th style="${td}">ออมเงิน<br>(${fx(W.saving)})</th><th style="${td}">ทำเวร<br>(${fx(W.duty)})</th><th style="${td}">กิจกรรม<br>(${fx(W.act)})</th><th style="${td}">พิเศษ<br>(${fx(W.special)})</th><th style="${td}">รวม<br>(${fx(d.wsum)})</th><th style="${td}">เกรด</th></tr></thead>
+        <tbody>${d.rows.map(r => `<tr><td style="${td}">${esc(r.no)}</td><td style="${td};text-align:left">${esc(r.firstName)}</td><td style="${td}">${fx(r.saving)}</td><td style="${td}">${fx(r.duty)}</td><td style="${td}">${fx(r.act)}</td><td style="${td}">${fx(r.special)}</td><td style="${td}"><b>${fx(r.total)}</b></td><td style="${td}"><b>${esc(r.grade)}</b></td></tr>`).join('')}</tbody></table>
+        <div style="margin-top:28px;display:flex;justify-content:flex-end"><div style="text-align:center">ลงชื่อ ...................................... ครูประจำวิชา<br>(......................................)</div></div>
+        <div style="margin-top:16px;font-size:10px;color:#557">พิมพ์จากระบบน้องพลเมืองดี ${thDate(S.today)} · พัฒนาโดย นางสาวตรีทิพพา แก้วหานาม ครู โรงเรียนพิทยาลงกรณ์พิทยาคม</div></div>`;
+      await html2pdf().set({ margin: 10, filename: `คะแนนหน้าที่พลเมือง_${st.roomName || ''}.pdf`, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true }, jsPDF: { format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'] } }).from(html).save();
+    } catch (e) { UI.toast(e.message, 'err'); }
+    btn.disabled = false;
+  },
+
+  /* ----- users ----- */
+  stTab(t) { location.hash = '#/students/' + t; },
+  bulkPreview() {
+    const rows = parseBulk($('#bulkText').value);
+    $('#bulkPrev').innerHTML = rows.length ? `<div class="tbl-wrap"><table><thead><tr><th>เลขที่</th><th class="l">ชื่อจริง</th><th>ชื่อเล่น</th><th>ชื่อผู้ใช้ = รหัสผ่าน</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.no)}</td><td class="l">${esc(r.firstName)}</td><td>${esc(r.nickname)}</td><td>${esc(r.username)}</td></tr>`).join('')}</tbody></table></div>
+      <button class="btn primary block big mt" onclick="A.bulkAdd(this)">➕ เพิ่ม ${rows.length} คน</button>` : '';
+  },
+  async bulkAdd(btn) {
+    const rows = parseBulk($('#bulkText').value); btn.disabled = true;
+    try {
+      const d = await api('usersBulkAdd', { rows });
+      bust('usersList', 'dashboard'); UI.toast(`เพิ่ม ${d.added} คน · อัปเดต ${d.updated} คน${d.skipped.length ? ' · ข้าม ' + d.skipped.join(',') : ''}`, 'ok');
+      await refreshBoot(); location.hash = '#/students/stu';
+    } catch (e) { UI.toast(e.message, 'err'); btn.disabled = false; }
+  },
+  userForm(username, role) {
+    const u = username ? ST.list.find(x => x.username === username) : { role: role || 'student', active: true };
+    const isStu = u.role === 'student', days = String(u.dutyDay || '').split(',').filter(Boolean);
+    UI.open(`<div class="sheet-head"><h3>${username ? 'แก้ไขข้อมูล' : 'เพิ่ม' + ROLE_TH[u.role]}</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>
+      <form onsubmit="A.userSave(event,'${esc(username || '')}')">
+      ${username ? `<p class="small muted" style="margin-top:0">ชื่อผู้ใช้: <b>${esc(u.username)}</b> · รหัสผ่าน: <b>${esc(u.password || '')}</b></p>` : `<label>ชื่อผู้ใช้<input name="username" required autocapitalize="off"></label><label>รหัสผ่าน <span class="small">(เว้นว่าง = เหมือนชื่อผู้ใช้)</span><input name="password"></label>`}
+      <div class="grid2">${isStu ? `<label>เลขที่<input name="no" type="number" inputmode="numeric" value="${esc(u.no)}"></label>` : `<label>สิทธิ์<select name="role"><option value="teacher" ${u.role === 'teacher' ? 'selected' : ''}>ครู</option><option value="admin" ${u.role === 'admin' ? 'selected' : ''}>ครูแอดมิน</option></select></label>`}
+      <label>ชื่อเล่น<input name="nickname" value="${esc(u.nickname)}"></label></div>
+      <label>ชื่อ-นามสกุล<input name="firstName" value="${esc(u.firstName)}" required></label>
+      ${isStu ? `<label>ตำแหน่งในห้อง<select name="classRole"><option value="">นักเรียน</option><option value="head" ${u.classRole === 'head' ? 'selected' : ''}>หัวหน้าห้อง</option><option value="deputy" ${u.classRole === 'deputy' ? 'selected' : ''}>รองหัวหน้าห้อง</option></select></label>
+      <label>วันเวร<div class="days" id="dutyDays">${[1, 2, 3, 4, 5].map(i => `<button type="button" data-d="${i}" class="${days.includes(String(i)) ? 'on' : ''}" onclick="this.classList.toggle('on')">${DAYS[i]}</button>`).join('')}</div></label>` : ''}
+      <button class="btn primary block big">บันทึก</button>
+      ${username ? `<div class="row wrap mt"><button type="button" class="btn sm" onclick="A.userReset('${esc(username)}')">🔑 รีเซ็ตรหัส = ชื่อผู้ใช้</button>
+        <button type="button" class="btn sm" onclick="A.userActive('${esc(username)}',${!u.active})">${u.active ? '⏸ ปิดใช้งาน' : '▶️ เปิดใช้งาน'}</button>
+        <button type="button" class="btn sm bad right" onclick="A.userDel('${esc(username)}')">🗑️ ลบ</button></div>` : ''}
+      </form>`);
+  },
+  async userSave(e, username) {
+    e.preventDefault(); const f = e.target;
+    const d = { username: username || f.username.value.trim(), firstName: f.firstName.value.trim(), nickname: f.nickname.value.trim() };
+    if (!username) { d.password = f.password.value.trim() || d.username; d.role = f.role ? f.role.value : 'student'; }
+    else if (f.role) d.role = f.role.value;
+    if (f.no) d.no = f.no.value;
+    if (f.classRole) { d.classRole = f.classRole.value; d.dutyDay = [...document.querySelectorAll('#dutyDays .on')].map(b => b.dataset.d).join(','); }
+    await A._userCall('userSave', { user: d }, 'บันทึกแล้ว ✓');
+  },
+  userReset(u) { if (UI.confirm('รีเซ็ตรหัสผ่านให้เหมือนชื่อผู้ใช้?')) A._userCall('userSave', { user: { username: u, resetPassword: true } }, 'รีเซ็ตรหัสแล้ว'); },
+  userActive(u, on) { A._userCall('userSave', { user: { username: u, active: on } }, on ? 'เปิดใช้งานแล้ว' : 'ปิดใช้งานแล้ว'); },
+  userDel(u) { if (UI.confirm('ลบผู้ใช้นี้ถาวร? (ข้อมูลคะแนนเดิมจะไม่แสดงชื่อ)')) A._userCall('userDelete', { username: u }, 'ลบแล้ว'); },
+  async _userCall(action, data, msg) {
+    try { await api(action, data); UI.close(); bust('usersList', 'dashboard', 'savingSummary', 'scoreCompute'); UI.toast(msg, 'ok'); await refreshBoot(); PAGES.students(); }
+    catch (e) { UI.toast(e.message, 'err'); }
+  },
+
+  /* ----- settings ----- */
+  async saveSettings(e) {
+    e.preventDefault(); const f = e.target, s = {};
+    ['schoolName', 'roomName', 'term', 'appUrl', 'w_saving', 'w_duty', 'w_act', 'w_special', 't_duty', 't_special', 'lineTo'].forEach(k => { s[k] = f[k].value.trim(); });
+    if (f.lineToken.value.trim()) s.lineToken = f.lineToken.value.trim();
+    s.gradeScale = JSON.stringify([...f.querySelectorAll('[data-g]')].map(i => [num(i.value), i.dataset.g]));
+    try { await api('settingsSave', { settings: s }); bust('settingsGet', 'scoreCompute'); SC = null; UI.toast('บันทึกการตั้งค่าแล้ว ✓', 'ok'); await refreshBoot(); }
+    catch (err) { UI.toast(err.message, 'err'); }
+  },
+  async lineTest(btn) {
+    btn.disabled = true;
+    try { await api('lineTest'); UI.toast('ส่งการ์ดทดสอบแล้ว ตรวจสอบใน LINE ✓', 'ok'); } catch (e) { UI.toast(e.message, 'err'); }
+    btn.disabled = false;
+  }
+};
+
+async function refreshBoot() {
+  try {
+    const d = await api('boot'); store('npd_boot', JSON.stringify(d));
+    S.settings = d.settings; S.students = d.students || []; S.smap = {};
+    S.students.forEach(s => { S.smap[s.username] = s; });
+    $('#roomName').textContent = [S.settings.roomName, S.settings.term].filter(Boolean).join(' · ');
+  } catch (e) {}
+}
+
+/* ============================== start ============================== */
+document.querySelectorAll('[data-ic]').forEach(el => { el.innerHTML = ic(el.dataset.ic); });
+const DEMO_READY = DEMO ? new Promise((ok, no) => {
+  const s = document.createElement('script'); s.src = 'js/demo.js';
+  s.onload = () => window.NPD_DEMO_READY.then(ok, no); s.onerror = no;
+  document.head.appendChild(s);
+}) : null;
+boot();

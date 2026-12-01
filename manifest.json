@@ -1,0 +1,12 @@
+{
+  "name": "น้องพลเมืองดี",
+  "short_name": "พลเมืองดี",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#EFFBF6",
+  "theme_color": "#14B8A6",
+  "icons": [
+    { "src": "assets/logo-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "assets/icon-180.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}
