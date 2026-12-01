@@ -73,14 +73,22 @@
   };
   window.NPD_DEMO_IMG = id => imgs[id] || '';
 
-  /** แสดงตัวอย่างการ์ด LINE ที่ระบบจะส่ง */
+  /** แสดงตัวอย่างการ์ด LINE ที่ระบบจะส่ง (จำลองการแสดงผล Flex แบบย่อ) */
   function showFlex(m) {
-    const c = m.contents, txt = n => (n.contents || []).map(x => x.type === 'text' ? x.text : x.type === 'box' ? txt(x) : x.type === 'separator' ? '──────' : '').filter(Boolean).join('\n');
-    const e = s => String(s).replace(/[&<>]/g, x => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[x]));
-    UI.open(`<div class="sheet-head"><h3>📨 ตัวอย่างการ์ดที่ส่งไป LINE OA</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>
-      <p class="small muted" style="margin-top:0">โหมดทดลองไม่ได้ส่งจริง เมื่อเชื่อม LINE OA แล้ว นักเรียนจะได้รับการ์ดหน้าตาแบบนี้</p>
-      <div class="flex-preview"><div class="fh" style="background:${c.header.backgroundColor}"><b>${e(txt(c.header))}</b></div>
-      <div class="fb">${e(txt(c.body))}</div>${c.footer ? `<div class="ff">${e(c.footer.contents[0].action.label)}</div>` : ''}</div>`);
+    const e = s => String(s).replace(/[&<>"]/g, x => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[x]));
+    const SZ = { xxs: 11, xs: 12, sm: 13.5, md: 15, lg: 18, xl: 20 };
+    const r = n => {
+      if (!n) return '';
+      if (n.type === 'text') return `<div style="flex:${n.flex ?? 1};${n.flex === 0 ? 'flex:none;' : ''}color:${n.color || '#111'};font-size:${SZ[n.size] || 14}px;font-weight:${n.weight === 'bold' ? 700 : 400};text-align:${n.align === 'end' ? 'right' : 'left'};white-space:pre-wrap;${n.margin ? 'margin-top:6px;' : ''}">${e(n.text)}</div>`;
+      if (n.type === 'separator') return `<hr style="border:0;border-top:1px solid ${n.color || '#ddd'};margin:6px 0">`;
+      if (n.type === 'button') return `<div style="background:${n.color};color:#fff;text-align:center;padding:9px;border-radius:8px;font-weight:700">${e(n.action.label)}</div>`;
+      if (n.type === 'box') return `<div style="display:flex;flex-direction:${n.layout === 'horizontal' ? 'row' : 'column'};gap:${n.layout === 'horizontal' ? 8 : 3}px;${n.backgroundColor ? 'background:' + n.backgroundColor + ';' : ''}${n.paddingAll ? 'padding:' + n.paddingAll + ';' : ''}${n.cornerRadius ? 'border-radius:' + n.cornerRadius + ';' : ''}${n.borderColor ? 'border:1px solid ' + n.borderColor + ';' : ''}${n.margin ? 'margin-top:8px;' : ''}">${(n.contents || []).map(r).join('')}</div>`;
+      return '';
+    };
+    const c = m.contents;
+    UI.open(`<div class="sheet-head"><h3>ตัวอย่างการ์ดที่ส่งไป LINE OA</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>
+      <p class="small muted" style="margin-top:0">โหมดทดลองไม่ได้ส่งจริง เมื่อเชื่อม LINE OA แล้ว จะได้รับการ์ดหน้าตาแบบนี้</p>
+      <div class="flex-preview">${c.hero ? `<img src="${e(c.hero.url)}" style="width:100%;aspect-ratio:3/1;object-fit:cover;display:block">` : r(c.header)}${r(c.body)}${c.footer ? `<div style="background:${c.footer.backgroundColor || '#fff'};padding:0 16px 16px">${r(c.footer.contents[0])}</div>` : ''}</div>`);
   }
 
   /* ---------- API ---------- */

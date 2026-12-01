@@ -363,7 +363,8 @@ function renderDuty() {
   view(`<div class="sec-title"><h2>${ic('duty','hi')}ตรวจเวรประจำวัน</h2></div>
     <div class="card pad"><label style="margin:0">วันที่<input type="date" value="${DT.date}" onchange="A.dutyDate(this.value)"></label>
     <div class="row wrap mt"><span class="chip warn">รอตรวจ ${c('pending')}</span><span class="chip ok">สะอาด ${c('clean')}</span><span class="chip bad">ไม่สะอาด ${c('dirty')}</span><span class="chip">ยังไม่ส่ง ${c('none')}</span></div>
-    ${pend ? `<button class="btn ok block big mt" onclick="A.dutyAllClean()">✓ สะอาดทั้งหมด (${pend} คนที่รอตรวจ)</button>` : ''}</div>
+    ${pend ? `<button class="btn ok block big mt" onclick="A.dutyAllClean()">✓ สะอาดทั้งหมด (${pend} คนที่รอตรวจ)</button>` : ''}
+    ${DT.rows.length ? `<button class="btn line block mt" onclick="A.dutyNotify(this)">📣 ส่งรายงานเวรเข้า LINE</button>` : ''}</div>
     ${withImg.length ? `<div class="sec-title"><h3>📸 ภาพที่นักเรียนส่ง</h3></div><div class="pgrid">${withImg.map(dutyCard).join('')}</div>` : ''}
     ${noImg.length ? `<div class="sec-title"><h3>👥 เวรวันนี้ (ไม่มีภาพ)</h3></div><div class="list">${noImg.map(r => `<div class="mini"><div class="grow">${stuLine(r.username)}<div class="small">${statusChip(r.status)}</div></div>
       <div class="acts"><button class="icbtn bad${r.status === 'dirty' ? ' on' : ''}" onclick="A.dutySet('${esc(r.username)}','dirty')">✗</button><button class="icbtn ok${r.status === 'clean' ? ' on' : ''}" onclick="A.dutySet('${esc(r.username)}','clean')">✓</button></div></div>`).join('')}</div>` : ''}
@@ -687,6 +688,13 @@ const A = {
   async _dutySend(items, undo) {
     try { await api('dutyCheck', { date: DT.date, items }); bust('dashboard', 'scoreCompute'); S.cache.set('dutyList' + JSON.stringify({ date: DT.date }), { date: DT.date, rows: DT.rows }); }
     catch (e) { UI.toast(e.message, 'err'); undo(); }
+  },
+  async dutyNotify(btn) {
+    if (!UI.confirm('ส่งการ์ด “รายงานเวรประจำวัน” พร้อมรายชื่อและสถานะไปที่ LINE OA?')) return;
+    btn.disabled = true;
+    try { const d = await api('dutyNotify', { date: DT.date }); UI.toast(`ส่งรายงานเวรแล้ว (${d.count} คน) 📣`, 'ok'); }
+    catch (e) { UI.toast(e.message, 'err'); }
+    btn.disabled = false;
   },
   async pickPhoto(input, prevId) {
     const f = input.files && input.files[0]; if (!f) return;

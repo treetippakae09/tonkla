@@ -793,8 +793,22 @@ ACTIONS.dashboard = function (req, u) {
 
 ACTIONS.lineTest = function (req, u) {
   need_(u.role === 'admin', 'เฉพาะครูแอดมิน');
-  linePush_([flexCard_('ทดสอบการแจ้งเตือน ✅', 'น้องพลเมืองดีเชื่อมต่อ LINE OA สำเร็จแล้ว', [], 'เปิดแอป')]);
+  linePush_([flexCard_('new', 'ทดสอบการแจ้งเตือน ✅', 'น้องพลเมืองดีเชื่อมต่อ LINE OA สำเร็จแล้ว', [], 'เปิดแอป')]);
   return true;
+};
+
+/** ส่งรายงานเวรประจำวันเข้า LINE: วันที่ + รายชื่อเวร + สถานะ */
+ACTIONS.dutyNotify = function (req, u) {
+  need_(isTeacher_(u), 'เฉพาะครู');
+  var date = req.date || today_();
+  var wd = String(new Date(date + 'T12:00:00').getDay());
+  var reps = {};
+  read_('Duty').forEach(function (r) { if (r.date === date) reps[r.username] = r; });
+  var rows = students_().filter(function (s) { return reps[s.username] || String(s.dutyDay).split(',').indexOf(wd) >= 0; })
+    .map(function (s) { return { no: s.no, firstName: s.firstName, status: reps[s.username] ? reps[s.username].status : 'none' }; });
+  need_(rows.length, 'วันนี้ไม่มีรายชื่อเวร');
+  lineDutyCard_(date, rows);
+  return { count: rows.length };
 };
 
 function lineSafe_(fn) { try { fn(); return 'sent'; } catch (e) { return 'LINE: ' + e.message; } }
@@ -811,51 +825,93 @@ function linePush_(messages) {
   if (res.getResponseCode() !== 200) throw new Error('LINE ตอบกลับ ' + res.getResponseCode() + ': ' + res.getContentText());
 }
 
-function thDate_(s) {
+function thDate_(s, withDay) {
   if (!s) return '';
   var m = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+  var d = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
   var p = String(s).split('-');
-  return p.length < 3 ? s : (+p[2]) + ' ' + m[+p[1] - 1] + ' ' + (+p[0] + 543);
+  if (p.length < 3) return s;
+  var w = withDay ? 'วัน' + d[new Date(+p[0], +p[1] - 1, +p[2]).getDay()] + 'ที่ ' : '';
+  return w + (+p[2]) + ' ' + m[+p[1] - 1] + ' ' + (+p[0] + 543);
 }
 
-function flexCard_(title, subtitle, lines, btn, color) {
-  var st = settings_();
+/** ลิงก์เว็บแอป (ใช้หาภาพหัวการ์ดใน assets/line/) */
+function appBase_() {
+  var u = String(settings_().appUrl || '').trim().replace(/[?#].*$/, '').replace(/index\.html$/, '');
+  if (!/^https?:\/\//.test(u)) return '';
+  return /\/$/.test(u) ? u : u + '/';
+}
+
+/** ธีมการ์ดแต่ละแบบ: ภาพหัวการ์ด + สี */
+var CARD_THEME = {
+  remind: { img: 'assets/line/remind.jpg', bg: '#FFF6EE', accent: '#E8743B', btn: '#E8743B' },
+  new:    { img: 'assets/line/new.jpg',    bg: '#EEFCF8', accent: '#0F9F8C', btn: '#14B8A6' },
+  duty:   { img: 'assets/line/duty.jpg',   bg: '#F7F1FF', accent: '#7C3AED', btn: '#8B5CF6' }
+};
+
+function flexCard_(theme, title, subtitle, lines, btn) {
+  var st = settings_(), th = CARD_THEME[theme] || CARD_THEME.new, base = appBase_();
   var body = [
-    { type: 'text', text: title, weight: 'bold', size: 'lg', wrap: true, color: '#10283A' },
-    { type: 'text', text: subtitle, size: 'sm', wrap: true, color: '#3B5566', margin: 'sm' }
+    { type: 'text', text: '🌱 น้องพลเมืองดี' + (st.roomName ? ' · ' + st.roomName : ''), size: 'xxs', color: th.accent, weight: 'bold' },
+    { type: 'text', text: title, weight: 'bold', size: 'lg', wrap: true, color: '#1F2D3D', margin: 'sm' }
   ];
+  if (subtitle) body.push({ type: 'text', text: subtitle, size: 'sm', wrap: true, color: '#5B6B7A' });
   lines.forEach(function (l) { body.push(l); });
-  var bubble = {
-    type: 'bubble',
-    header: { type: 'box', layout: 'vertical', backgroundColor: color || '#14B8A6', paddingAll: '14px', contents: [
-      { type: 'text', text: '🌱 น้องพลเมืองดี', color: '#FFFFFF', weight: 'bold', size: 'md' },
-      { type: 'text', text: st.roomName || '', color: '#E6FFFA', size: 'xs' }
-    ] },
-    body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: body }
-  };
-  if (st.appUrl) bubble.footer = { type: 'box', layout: 'vertical', contents: [
-    { type: 'button', style: 'primary', color: '#0E7490', action: { type: 'uri', label: btn || 'เปิดแอป', uri: st.appUrl } }
+  var bubble = { type: 'bubble', size: 'mega',
+    body: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '16px', backgroundColor: th.bg, contents: body } };
+  if (base) bubble.hero = { type: 'image', url: base + th.img, size: 'full', aspectRatio: '3:1', aspectMode: 'cover', action: { type: 'uri', uri: base } };
+  else bubble.header = { type: 'box', layout: 'vertical', backgroundColor: th.btn, paddingAll: '12px', contents: [{ type: 'text', text: '🌱 น้องพลเมืองดี', color: '#FFFFFF', weight: 'bold' }] };
+  if (base) bubble.footer = { type: 'box', layout: 'vertical', backgroundColor: th.bg, paddingTop: '0px', contents: [
+    { type: 'button', style: 'primary', height: 'sm', color: th.btn, action: { type: 'uri', label: btn || 'เปิดแอป', uri: base } }
   ] };
-  return { type: 'flex', altText: title + ' - ' + subtitle, contents: bubble };
+  return { type: 'flex', altText: title + (subtitle ? ' - ' + subtitle : ''), contents: bubble };
 }
 
+function infoBox_(th, rows) {
+  return { type: 'box', layout: 'vertical', margin: 'md', paddingAll: '12px', cornerRadius: '12px', backgroundColor: '#FFFFFF', spacing: 'xs', borderColor: th.accent + '55', borderWidth: '1px', contents: rows };
+}
+
+/** ประกาศกิจกรรมใหม่ (ภาพ: มีภารกิจใหม่นะ!!) */
 function lineActivityCard_(a) {
-  var isSp = a.kind === 'special';
-  var lines = [{ type: 'separator', margin: 'md' },
-    { type: 'text', text: (isSp ? '⭐ กิจกรรมพิเศษ: ' : '📌 กิจกรรม: ') + a.title, wrap: true, weight: 'bold', margin: 'md', color: '#0E7490' }];
-  if (a.question) lines.push({ type: 'text', text: '❓ ' + a.question, wrap: true, size: 'sm' });
-  lines.push({ type: 'text', text: '🏅 ' + num_(a.points) + ' คะแนน' + (a.due ? '  ⏰ ส่งภายใน ' + thDate_(a.due) : ''), size: 'sm', color: '#3B5566', wrap: true });
-  linePush_([flexCard_('อย่าลืมส่งงานกิจกรรมนะ 📸', 'ตอบคำถามและแนบภาพร่วมกิจกรรมในแอปได้เลย', lines, 'ส่งงานเลย', isSp ? '#0891B2' : '#14B8A6')]);
+  var th = CARD_THEME.new, isSp = a.kind === 'special';
+  var rows = [{ type: 'text', text: (isSp ? '⭐ กิจกรรมพิเศษ' : '📌 กิจกรรม'), size: 'xs', color: th.accent, weight: 'bold' },
+    { type: 'text', text: a.title, wrap: true, weight: 'bold', size: 'md', color: '#1F2D3D' }];
+  if (a.question) rows.push({ type: 'text', text: '❓ ' + a.question, wrap: true, size: 'sm', color: '#3B4A59' });
+  rows.push({ type: 'text', text: '🏅 ' + num_(a.points) + ' คะแนน' + (a.due ? '   ⏰ ส่งภายใน ' + thDate_(a.due) : ''), size: 'xs', color: '#5B6B7A', wrap: true, margin: 'sm' });
+  linePush_([flexCard_('new', 'มีภารกิจใหม่นะ!!', 'ตอบคำถามและแนบภาพร่วมกิจกรรมในแอปได้เลย', [infoBox_(th, rows)], 'ไปทำภารกิจ')]);
 }
 
+/** ทวงงาน (ภาพ: อย่าลืมส่งงานกิจกรรมนะจ๊ะ!!!) */
 function lineRemindCard_(a, missing) {
-  var txt = missing.map(function (s) { return 'เลขที่ ' + s.no + '  ' + s.firstName; }).join('\n');
-  var lines = [{ type: 'separator', margin: 'md' },
-    { type: 'text', text: '📌 ' + a.title, wrap: true, weight: 'bold', margin: 'md', color: '#0E7490' },
-    { type: 'text', text: 'ยังไม่ส่ง ' + missing.length + ' คน', size: 'sm', color: '#E11D48', weight: 'bold' },
-    { type: 'text', text: txt, wrap: true, size: 'sm', color: '#10283A' }];
-  if (a.due) lines.push({ type: 'text', text: '⏰ ส่งภายใน ' + thDate_(a.due), size: 'xs', color: '#3B5566' });
-  linePush_([flexCard_('อย่าลืมส่งงานกิจกรรมนะ 🔔', 'รายชื่อเพื่อนที่ยังไม่ส่งงาน', lines, 'ส่งงานเลย', '#F59E0B')]);
+  var th = CARD_THEME.remind;
+  var names = missing.map(function (s) {
+    return { type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
+      { type: 'text', text: String(s.no || '-'), size: 'sm', color: th.accent, weight: 'bold', flex: 0 },
+      { type: 'text', text: s.firstName, size: 'sm', color: '#1F2D3D', wrap: true, flex: 1 }] };
+  });
+  var rows = [{ type: 'text', text: '📌 ' + a.title, wrap: true, weight: 'bold', size: 'md', color: '#1F2D3D' },
+    { type: 'text', text: 'ยังไม่ส่ง ' + missing.length + ' คน' + (a.due ? '  ·  ส่งภายใน ' + thDate_(a.due) : ''), size: 'xs', color: '#E11D48', weight: 'bold' },
+    { type: 'separator', margin: 'sm', color: '#F3D9C6' }].concat(names);
+  linePush_([flexCard_('remind', 'อย่าลืมส่งงานกิจกรรมนะจ๊ะ 🔔', 'รายชื่อเพื่อนที่ยังไม่ส่งงาน', [infoBox_(th, rows)], 'ส่งงานเลย')]);
+}
+
+/** รายงานเวรประจำวัน (ภาพ: รายงานเวรประจำวัน) */
+function lineDutyCard_(date, rows) {
+  var th = CARD_THEME.duty;
+  var ST = { clean: ['✅ สะอาด', '#16A34A'], dirty: ['❌ ไม่สะอาด', '#E11D48'], pending: ['⏳ รอตรวจ', '#D97706'], none: ['➖ ยังไม่ส่ง', '#94A3B8'] };
+  var cnt = { clean: 0, dirty: 0, pending: 0, none: 0 };
+  var list = rows.map(function (r) {
+    var s = ST[r.status] || ST.none; cnt[r.status in cnt ? r.status : 'none']++;
+    return { type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
+      { type: 'text', text: String(r.no || '-'), size: 'sm', color: th.accent, weight: 'bold', flex: 0 },
+      { type: 'text', text: r.firstName, size: 'sm', color: '#1F2D3D', wrap: true, flex: 5 },
+      { type: 'text', text: s[0], size: 'sm', color: s[1], weight: 'bold', align: 'end', flex: 3 }] };
+  });
+  var sum = '✅ ' + cnt.clean + '   ❌ ' + cnt.dirty + (cnt.pending ? '   ⏳ ' + cnt.pending : '') + (cnt.none ? '   ➖ ' + cnt.none : '');
+  var box = [{ type: 'text', text: '📅 ' + thDate_(date, true), weight: 'bold', size: 'sm', color: th.accent },
+    { type: 'text', text: sum, size: 'xs', color: '#5B6B7A' },
+    { type: 'separator', margin: 'sm', color: '#E4D8F7' }].concat(list);
+  linePush_([flexCard_('duty', 'รายงานเวรประจำวัน 🧹', 'ผลตรวจความสะอาดของเวรวันนี้', [infoBox_(th, box)], 'ดูผลในแอป')]);
 }
 
 /** รับ webhook จาก LINE: จดจำ groupId เมื่อเพิ่มบอทเข้ากลุ่ม */
