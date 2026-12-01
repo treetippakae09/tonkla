@@ -13,7 +13,9 @@
 var CFG = {
   FOLDER_ID: '1P2nR3L1-_g2rpj5r3GCkK4a99P_6Of3J', // โฟลเดอร์ Google Drive เก็บภาพ
   IMAGE_KEEP_DAYS: 10,                              // ลบภาพอัตโนมัติเมื่อเก่ากว่า (วัน)
-  TZ: 'Asia/Bangkok'
+  TZ: 'Asia/Bangkok',
+  MENU_KEYWORDS: ['พด'],                            // พิมพ์คำเหล่านี้ใน LINE แล้วบอทตอบการ์ดเมนู (เพิ่มคำได้)
+  APP_URL: 'https://treetippakae09.github.io/tonkla/' // ใช้เมื่อยังไม่ได้ใส่ "ลิงก์เว็บแอป" ในหน้าตั้งค่า
 };
 
 var SCHEMA = {
@@ -860,7 +862,7 @@ function thDate_(s, withDay) {
 
 /** ลิงก์เว็บแอป (ใช้หาภาพหัวการ์ดใน assets/line/) */
 function appBase_() {
-  var u = String(settings_().appUrl || '').trim().replace(/[?#].*$/, '').replace(/index\.html$/, '');
+  var u = String(settings_().appUrl || CFG.APP_URL || '').trim().replace(/[?#].*$/, '').replace(/index\.html$/, '');
   if (!/^https?:\/\//.test(u)) return '';
   return /\/$/.test(u) ? u : u + '/';
 }
@@ -937,13 +939,46 @@ function lineDutyCard_(date, rows) {
   linePush_([flexCard_('duty', 'รายงานเวรประจำวัน 🧹', 'ผลตรวจความสะอาดของเวรวันนี้', [infoBox_(th, box)], 'ดูผลในแอป')]);
 }
 
-/** รับ webhook จาก LINE: จดจำ groupId เมื่อเพิ่มบอทเข้ากลุ่ม */
+/** การ์ดเมนูน้องพลเมืองดี (พิมพ์ "พด"): ภาพหัว "น้องพลเมืองดีมาแล้ว" + ปุ่มคลิกเพื่อเข้าสู่ระบบ */
+function lineMenuCard_() {
+  var st = settings_(), base = appBase_();
+  return { type: 'flex', altText: '🌱 น้องพลเมืองดีมาแล้ว — คลิกเพื่อเข้าสู่ระบบ', contents: { type: 'bubble', size: 'mega',
+    hero: { type: 'image', url: base + 'assets/line/menu.jpg', size: 'full', aspectRatio: '3:1', aspectMode: 'cover', action: { type: 'uri', uri: base } },
+    body: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '16px', backgroundColor: '#EEFCF6', contents: [
+      { type: 'text', text: '🌱 น้องพลเมืองดี' + (st.roomName ? ' · ' + st.roomName : ''), size: 'xxs', color: '#0F9F8C', weight: 'bold' },
+      { type: 'text', text: 'บันทึกออม · ส่งเวร · ส่งกิจกรรม · ดูคะแนน', size: 'sm', color: '#3B4A59', wrap: true },
+      { type: 'button', style: 'primary', color: '#14B8A6', margin: 'md', action: { type: 'uri', label: '👉 คลิกเพื่อเข้าสู่ระบบ', uri: base } }] } } };
+}
+
+/** ตอบกลับข้อความ (ฟรี ไม่นับโควตา) */
+function lineReply_(replyToken, messages) {
+  var tok = settings_().lineToken;
+  if (!tok || !replyToken) return;
+  UrlFetchApp.fetch('https://api.line.me/v2/bot/message/reply', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + tok }, payload: JSON.stringify({ replyToken: replyToken, messages: messages })
+  });
+}
+
+/** ส่งการ์ดเมนูเข้ากลุ่ม/ทุกคน (ปุ่มในหน้าตั้งค่า) */
+ACTIONS.lineMenuSend = function (req, u) {
+  need_(isTeacher_(u), 'เฉพาะครู');
+  linePush_([lineMenuCard_()]);
+  return true;
+};
+
+/** รับ webhook จาก LINE: จดจำ groupId + ตอบการ์ดเมนูเมื่อพิมพ์คำว่า "พด" */
 function lineWebhook_(body) {
   var p = PropertiesService.getScriptProperties();
   var groups = (p.getProperty('LINE_GROUPS') || '').split(',').filter(String);
+  var keys = CFG.MENU_KEYWORDS.map(function (k) { return String(k).replace(/\s+/g, ''); });
   (body.events || []).forEach(function (ev) {
     var id = ev.source && (ev.source.groupId || ev.source.roomId);
-    if (id && groups.indexOf(id) < 0) groups.unshift(id);
+    if (id) { groups = groups.filter(function (g) { return g !== id; }); groups.unshift(id); } // กลุ่มล่าสุดอยู่หน้าสุด
+    try {
+      var txt = ev.type === 'message' && ev.message && ev.message.type === 'text' ? String(ev.message.text).replace(/\s+/g, '') : '';
+      if ((txt && keys.indexOf(txt) >= 0) || ev.type === 'join') lineReply_(ev.replyToken, [lineMenuCard_()]);
+    } catch (e) {}
   });
   p.setProperty('LINE_GROUPS', groups.slice(0, 5).join(','));
 }

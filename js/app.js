@@ -699,7 +699,9 @@ PAGES.settings = () => {
         <label>Channel Access Token ${s.lineTokenSet ? '<span class="chip ok">ตั้งค่าแล้ว</span>' : '<span class="chip warn">ยังไม่ตั้ง</span>'}<input name="lineToken" placeholder="${s.lineTokenSet ? esc(s.lineToken) + ' (เว้นว่าง=ใช้ค่าเดิม)' : 'วาง Channel access token (long-lived)'}" autocomplete="off"></label>
         <label>ส่งถึง (Group ID / User ID) <span class="small">เว้นว่าง = Broadcast ถึงเพื่อนทุกคนของ OA</span><input name="lineTo" value="${esc(s.lineTo)}" placeholder="Cxxxxxxxx..."></label>
         ${groups.length ? `<div class="small muted">กลุ่มที่ตรวจพบจาก Webhook (แตะเพื่อเลือก):</div><div class="row wrap" style="margin:6px 0 10px">${groups.map(g => `<button type="button" class="chip info" onclick="document.querySelector('[name=lineTo]').value='${esc(g)}'">${esc(g.slice(0, 10))}…</button>`).join('')}</div>` : ''}
-        <button type="button" class="btn line sm" onclick="A.lineTest(this)">ส่งการ์ดทดสอบ</button>
+        <div class="row wrap"><button type="button" class="btn line sm" onclick="A.lineTest(this)">ส่งการ์ดทดสอบ</button>
+        <button type="button" class="btn sm sea" onclick="A.lineMenu(this)">ส่งการ์ดเมนู</button></div>
+        <p class="small muted" style="margin:10px 0 0">💡 พิมพ์ <b>พด</b> ในแชท LINE (กลุ่มหรือแชทส่วนตัวกับ OA) บอทจะตอบการ์ดเมนูให้อัตโนมัติ</p>
       </div>
       <button class="btn primary block big mt" type="submit">💾 บันทึกการตั้งค่า</button>
     </form>`);
@@ -1032,6 +1034,11 @@ const A = {
     s.gradeScale = JSON.stringify([...f.querySelectorAll('[data-g]')].map(i => [num(i.value), i.dataset.g]));
     try { await api('settingsSave', { settings: s }); bust('settingsGet', 'scoreCompute'); SC = null; UI.toast('บันทึกการตั้งค่าแล้ว ✓', 'ok'); await refreshBoot(); }
     catch (err) { UI.toast(err.message, 'err'); }
+  },
+  async lineMenu(btn) {
+    btn.disabled = true;
+    try { await api('lineMenuSend'); UI.toast('ส่งการ์ดเมนูแล้ว ✓', 'ok'); } catch (e) { UI.toast(e.message, 'err'); }
+    btn.disabled = false;
   },
   async lineTest(btn) {
     btn.disabled = true;

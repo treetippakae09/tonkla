@@ -81,8 +81,9 @@
       if (!n) return '';
       if (n.type === 'text') return `<div style="flex:${n.flex ?? 1};${n.flex === 0 ? 'flex:none;' : ''}color:${n.color || '#111'};font-size:${SZ[n.size] || 14}px;font-weight:${n.weight === 'bold' ? 700 : 400};text-align:${n.align === 'end' ? 'right' : 'left'};white-space:pre-wrap;${n.margin ? 'margin-top:6px;' : ''}">${e(n.text)}</div>`;
       if (n.type === 'separator') return `<hr style="border:0;border-top:1px solid ${n.color || '#ddd'};margin:6px 0">`;
+      if (n.type === 'image') return `<img src="${e(n.url)}" style="width:${/px$/.test(n.size) ? n.size : '44px'};height:auto;align-self:center;flex:none">`;
       if (n.type === 'button') return `<div style="background:${n.color};color:#fff;text-align:center;padding:9px;border-radius:8px;font-weight:700">${e(n.action.label)}</div>`;
-      if (n.type === 'box') return `<div style="display:flex;flex-direction:${n.layout === 'horizontal' ? 'row' : 'column'};gap:${n.layout === 'horizontal' ? 8 : 3}px;${n.backgroundColor ? 'background:' + n.backgroundColor + ';' : ''}${n.paddingAll ? 'padding:' + n.paddingAll + ';' : ''}${n.cornerRadius ? 'border-radius:' + n.cornerRadius + ';' : ''}${n.borderColor ? 'border:1px solid ' + n.borderColor + ';' : ''}${n.margin ? 'margin-top:8px;' : ''}">${(n.contents || []).map(r).join('')}</div>`;
+      if (n.type === 'box') return `<div style="display:flex;flex-direction:${n.layout === 'horizontal' ? 'row' : 'column'};gap:${n.layout === 'horizontal' ? 8 : 3}px;${n.backgroundColor ? 'background:' + n.backgroundColor + ';' : ''}${n.background ? `background:linear-gradient(${n.background.angle},${n.background.startColor},${n.background.endColor});` : ''}${n.flex === 1 ? 'flex:1;' : ''}${n.alignItems ? 'align-items:center;' : ''}${n.paddingAll ? 'padding:' + n.paddingAll + ';' : ''}${n.cornerRadius ? 'border-radius:' + n.cornerRadius + ';' : ''}${n.borderColor ? 'border:1px solid ' + n.borderColor + ';' : ''}${n.margin ? 'margin-top:8px;' : ''}">${(n.contents || []).map(r).join('')}</div>`;
       return '';
     };
     const c = m.contents;
