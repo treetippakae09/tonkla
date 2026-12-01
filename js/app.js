@@ -697,8 +697,12 @@ PAGES.settings = () => {
       </div>
       <div class="card pad"><h3 class="mb">💬 LINE OA</h3>
         <label>Channel Access Token ${s.lineTokenSet ? '<span class="chip ok">ตั้งค่าแล้ว</span>' : '<span class="chip warn">ยังไม่ตั้ง</span>'}<input name="lineToken" placeholder="${s.lineTokenSet ? esc(s.lineToken) + ' (เว้นว่าง=ใช้ค่าเดิม)' : 'วาง Channel access token (long-lived)'}" autocomplete="off"></label>
-        <label>ส่งถึง (Group ID / User ID) <span class="small">เว้นว่าง = Broadcast ถึงเพื่อนทุกคนของ OA</span><input name="lineTo" value="${esc(s.lineTo)}" placeholder="Cxxxxxxxx..."></label>
-        ${groups.length ? `<div class="small muted">กลุ่มที่ตรวจพบจาก Webhook (แตะเพื่อเลือก):</div><div class="row wrap" style="margin:6px 0 10px">${groups.map(g => `<button type="button" class="chip info" onclick="document.querySelector('[name=lineTo]').value='${esc(g)}'">${esc(g.slice(0, 10))}…</button>`).join('')}</div>` : ''}
+        <div class="mb"><div class="small muted">กลุ่ม LINE ที่ OA อยู่ (ระบบจำให้อัตโนมัติเมื่อเชิญ OA เข้ากลุ่ม หรือมีคนพิมพ์ในกลุ่ม)</div>
+          ${groups.length ? `<div class="row wrap" style="margin-top:6px">${groups.map((g, i) => `<span class="chip ok">👥 กลุ่ม ${i + 1} · ${esc(g.slice(0, 8))}… <button type="button" class="btn ghost sm" style="min-height:0;padding:0 2px" onclick="A.lineGroupDel('${esc(g)}')">✕</button></span>`).join('')}</div>`
+            : '<div class="chip warn" style="margin-top:6px">ยังไม่พบกลุ่ม — เชิญ OA เข้ากลุ่ม แล้วพิมพ์ข้อความ 1 ครั้ง</div>'}</div>
+        <p class="small" style="margin:0 0 10px;padding:10px 12px;border-radius:12px;background:var(--info-bg)">📣 <b>การแจ้งเตือนทั้งหมดจะส่งเข้าทุกกลุ่มด้านบน</b> (ภารกิจใหม่ · ทวงงาน · รายงานเวร)<br><span class="muted">ถ้ายังไม่มีกลุ่ม ระบบจะส่งหาเพื่อน OA ทุกคนแทน</span></p>
+        <details class="mb"><summary class="small muted">ตั้งค่าขั้นสูง: กำหนดปลายทางเอง</summary>
+          <label class="mt">ส่งถึง ID เฉพาะ <span class="small">(เว้นว่าง = ส่งเข้าทุกกลุ่มที่ OA อยู่ · แนะนำให้เว้นว่าง)</span><input name="lineTo" value="${esc(s.lineTo)}" placeholder="Cxxxxxxxx..."></label></details>
         <div class="row wrap"><button type="button" class="btn line sm" onclick="A.lineTest(this)">ส่งการ์ดทดสอบ</button>
         <button type="button" class="btn sm sea" onclick="A.lineMenu(this)">ส่งการ์ดเมนู</button></div>
         <p class="small muted" style="margin:10px 0 0">💡 พิมพ์ <b>พด</b> ในแชท LINE (กลุ่มหรือแชทส่วนตัวกับ OA) บอทจะตอบการ์ดเมนูให้อัตโนมัติ</p>
@@ -1035,6 +1039,10 @@ const A = {
     try { await api('settingsSave', { settings: s }); bust('settingsGet', 'scoreCompute'); SC = null; UI.toast('บันทึกการตั้งค่าแล้ว ✓', 'ok'); await refreshBoot(); }
     catch (err) { UI.toast(err.message, 'err'); }
   },
+  async lineGroupDel(id) {
+    if (!UI.confirm('ลบกลุ่มนี้ออกจากรายการส่งแจ้งเตือน?')) return;
+    try { await api('lineGroupRemove', { id }); bust('settingsGet'); PAGES.settings(); } catch (e) { UI.toast(e.message, 'err'); }
+  },
   async lineMenu(btn) {
     btn.disabled = true;
     try { await api('lineMenuSend'); UI.toast('ส่งการ์ดเมนูแล้ว ✓', 'ok'); } catch (e) { UI.toast(e.message, 'err'); }
@@ -1042,7 +1050,7 @@ const A = {
   },
   async lineTest(btn) {
     btn.disabled = true;
-    try { await api('lineTest'); UI.toast('ส่งการ์ดทดสอบแล้ว ตรวจสอบใน LINE ✓', 'ok'); } catch (e) { UI.toast(e.message, 'err'); }
+    try { const r = await api('lineTest'); UI.toast(r && r.mode === 'group' ? `ส่งการ์ดทดสอบเข้า ${r.sent} กลุ่มแล้ว ✓` : 'ส่งการ์ดทดสอบหาเพื่อน OA ทุกคนแล้ว (ยังไม่พบกลุ่ม)', 'ok'); } catch (e) { UI.toast(e.message, 'err'); }
     btn.disabled = false;
   }
 };
