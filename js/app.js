@@ -572,90 +572,108 @@ PAGES.roster = async () => {
   } catch (e) { view(`<div class="card pad">⚠️ ${esc(e.message)}</div>`); }
 };
 
+const RS_DNAME = ['ไม่มีเวร', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์'];
+const rsName = u => String(u.firstName || '').replace(/^(เด็กชาย|เด็กหญิง|ด\.ช\.|ด\.ญ\.|นางสาว|น\.ส\.|นาย|นาง)\s*/, '');
 function rsChip(u, from) {
-  const sel = RS.sel && RS.sel.u === u.username && RS.sel.from === from;
-  return `<span class="dchip${sel ? ' sel' : ''}" data-u="${esc(u.username)}" data-from="${from}"><b>${esc(u.no)}</b>${esc(u.nickname || u.firstName.replace(/^(ด\.ช\.|ด\.ญ\.|นาย|นางสาว|น\.ส\.)/, '').split(' ')[0])}</span>`;
+  const sel = RS.sel && RS.sel.u === u.username && String(RS.sel.from) === String(from);
+  return `<span class="dchip${sel ? ' sel' : ''}" data-u="${esc(u.username)}" data-from="${from}"><b>${esc(u.no)}</b><span class="nm">${esc(rsName(u))}</span></span>`;
 }
 function renderRoster() {
+  rsCleanup(); document.body.classList.add('roster-mode');
   const pool = RS.list.filter(u => !RS.map[u.username].size);
   const per = RS_DAYS.map(d => RS.list.filter(u => RS.map[u.username].has(String(d))));
   const avg = RS.list.length / 5;
+  const selU = RS.sel ? RS.list.find(u => u.username === RS.sel.u) : null;
   view(`<div class="sec-title"><a class="btn ghost sm" href="#/duty">‹ กลับ</a><h2>${ic('roster', 'hi')}จัดเวร</h2></div>
-    <p class="small muted" style="margin:-4px 4px 12px"><b>ลากชื่อ</b>ไปวางที่วัน หรือ<b>แตะชื่อ แล้วแตะวัน</b> · ลากกลับมาที่ “ยังไม่มีเวร” เพื่อเอาออก</p>
+    <p class="small muted" style="margin:-4px 4px 12px"><b>กดค้างที่ชื่อแล้วลาก</b>ไปวางที่วัน (ลากลงแถบวันด้านล่างจอก็ได้) หรือ<b>แตะชื่อ แล้วแตะวัน</b></p>
     <div class="row wrap mb"><button class="btn sm" onclick="A.rsAuto()">✨ จัดอัตโนมัติ (เฉลี่ยเท่ากัน)</button><button class="btn sm bad" onclick="A.rsClear()">ล้างทั้งหมด</button></div>
-    <div class="card dz pool${RS.sel ? ' target' : ''}" data-day="0">
+    <div class="card dz pool" data-day="0">
       <div class="dz-head"><b>ยังไม่มีเวร</b><span class="chip ${pool.length ? 'warn' : 'ok'}">${pool.length ? pool.length + ' คน' : 'จัดครบแล้ว ✓'}</span></div>
       <div class="dz-body">${pool.map(u => rsChip(u, 0)).join('') || '<span class="small muted">ลากชื่อมาวางที่นี่เพื่อเอาออกจากเวร</span>'}</div>
     </div>
     <div class="days-grid">${RS_DAYS.map((d, i) => `
-      <div class="card dz${RS.sel ? ' target' : ''}" data-day="${d}" style="--dc:${RS_COLOR[d]}">
-        <div class="dz-head"><span class="dz-day">${DAYS[d]}</span><b>วัน${['', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์'][d]}</b>
+      <div class="card dz" data-day="${d}" style="--dc:${RS_COLOR[d]}">
+        <div class="dz-head"><span class="dz-day">${DAYS[d]}</span><b>วัน${RS_DNAME[d]}</b>
           <span class="chip ${per[i].length < Math.floor(avg) ? 'warn' : 'info'} right">${per[i].length} คน</span></div>
         <div class="dz-body">${per[i].map(u => rsChip(u, d)).join('') || '<span class="small muted">ยังไม่มีคน</span>'}</div>
       </div>`).join('')}</div>
-    <div class="sticky-foot"><div class="sum">${RS.dirty ? '<b style="font-size:1rem;color:var(--warn)">ยังไม่ได้บันทึก</b>' : 'บันทึกแล้ว ✓'}<br>${RS.list.length - pool.length}/${RS.list.length} คนมีเวร</div>
-      <button class="btn primary" onclick="A.rsSave(this)" ${RS.dirty ? '' : 'disabled'}>💾 บันทึกการจัดเวร</button></div>`);
+    <div style="height:150px"></div>
+    <div id="rsDock" class="rs-dock${selU ? ' picking' : ''}">
+      <div class="rs-dock-title">${selU ? `<span class="grow">ย้าย <b>${esc(selU.no)} ${esc(rsName(selU))}</b> ไปที่…</span><button class="btn sm" onclick="A.rsUnsel()">ยกเลิก</button>`
+        : `<span class="grow">${RS.dirty ? '<b style="color:var(--warn)">ยังไม่ได้บันทึก</b>' : 'บันทึกแล้ว ✓'} · มีเวร ${RS.list.length - pool.length}/${RS.list.length} คน</span><button class="btn primary sm" onclick="A.rsSave(this)" ${RS.dirty ? '' : 'disabled'}>💾 บันทึก</button>`}</div>
+      <div class="rs-dock-row">${[0, 1, 2, 3, 4, 5].map(d => `<button class="dock-t" data-day="${d}" style="--dc:${RS_COLOR[d] || '#FEF3C7'}"><span>${d ? DAYS[d] : '✕'}</span><small>${d ? per[d - 1].length + ' คน' : 'เอาออก'}</small></button>`).join('')}</div>
+    </div>`);
   rsBind();
 }
 function rsMove(u, from, to) {
   const set = RS.map[u]; if (!set) return;
   from = String(from); to = String(to);
   if (from === to) return;
-  if (from !== '0') set.delete(from);
-  if (to !== '0') set.add(to); else if (from === '0') return;
+  if (to === '0') { if (from === '0') return; set.delete(from); }
+  else { if (from !== '0') set.delete(from); set.add(to); }
   RS.dirty = true;
 }
 function rsBind() {
   const root = $('#view');
   root.querySelectorAll('.dchip').forEach(ch => ch.addEventListener('pointerdown', rsDown));
-  root.querySelectorAll('.dz').forEach(z => z.addEventListener('click', e => {
+  root.querySelectorAll('.dz, .dock-t').forEach(z => z.addEventListener('click', e => {
     if (!RS.sel || e.target.closest('.dchip') || Date.now() - RS.selAt < 120) return;
     rsMove(RS.sel.u, RS.sel.from, z.dataset.day); RS.sel = null; renderRoster();
   }));
 }
+/** ลากด้วย Pointer Events: ฟังที่ window, ไม่เลื่อนจออัตโนมัติ (เดิมทำให้มือถือยกเลิกการลากแล้วชื่อไปตกที่วันอังคาร) */
 function rsDown(e) {
-  if (e.button > 0) return;
+  if (e.button > 0 || RS.drag) return;
   const ch = e.currentTarget;
-  RS.drag = { el: ch, u: ch.dataset.u, from: ch.dataset.from, x: e.clientX, y: e.clientY, on: false, ghost: null, zone: null, raf: 0, py: e.clientY };
-  ch.setPointerCapture(e.pointerId);
-  ch.addEventListener('pointermove', rsMoveEv);
-  ch.addEventListener('pointerup', rsUp, { once: true });
-  ch.addEventListener('pointercancel', rsUp, { once: true });
+  RS.drag = { el: ch, id: e.pointerId, u: ch.dataset.u, from: ch.dataset.from, x: e.clientX, y: e.clientY, on: false, ghost: null, zone: null };
+  window.addEventListener('pointermove', rsMoveEv, { passive: false });
+  window.addEventListener('pointerup', rsUp);
+  window.addEventListener('pointercancel', rsCancel);
+}
+function rsHit(x, y) {
+  const el = document.elementFromPoint(x, y);
+  return el ? el.closest('.dock-t, .dz') : null;
 }
 function rsMoveEv(e) {
-  const d = RS.drag; if (!d) return;
-  d.py = e.clientY;
+  const d = RS.drag; if (!d || e.pointerId !== d.id) return;
   if (!d.on) {
-    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 8) return;
     d.on = true;
-    d.ghost = d.el.cloneNode(true); d.ghost.classList.add('ghost'); document.body.appendChild(d.ghost);
+    d.ghost = d.el.cloneNode(true); d.ghost.classList.remove('sel'); d.ghost.classList.add('ghost');
+    document.body.appendChild(d.ghost);
     d.el.classList.add('lifted'); document.body.classList.add('dragging');
-    const loop = () => { // เลื่อนจออัตโนมัติเมื่อลากใกล้ขอบ
-      if (!RS.drag || !RS.drag.on) return;
-      const y = RS.drag.py, h = innerHeight;
-      if (y < 90) scrollBy(0, -Math.ceil((90 - y) / 6)); else if (y > h - 120) scrollBy(0, Math.ceil((y - (h - 120)) / 6));
-      RS.drag.raf = requestAnimationFrame(loop);
-    };
-    d.raf = requestAnimationFrame(loop);
+    const dock = $('#rsDock'); if (dock) dock.classList.add('dragmode');
   }
-  d.ghost.style.transform = `translate(${e.clientX - 30}px, ${e.clientY - 22}px) rotate(-4deg)`;
-  const z = document.elementFromPoint(e.clientX, e.clientY)?.closest('.dz');
+  e.preventDefault();
+  d.ghost.style.transform = `translate(${e.clientX - 24}px, ${e.clientY - 46}px) rotate(-3deg)`;
+  const z = rsHit(e.clientX, e.clientY);
   if (z !== d.zone) { if (d.zone) d.zone.classList.remove('over'); if (z) z.classList.add('over'); d.zone = z; }
 }
-function rsUp() {
-  const d = RS.drag; RS.drag = null; if (!d) return;
-  d.el.removeEventListener('pointermove', rsMoveEv);
-  cancelAnimationFrame(d.raf);
+function rsEnd() {
+  window.removeEventListener('pointermove', rsMoveEv);
+  window.removeEventListener('pointerup', rsUp);
+  window.removeEventListener('pointercancel', rsCancel);
+  const d = RS.drag; RS.drag = null;
   document.body.classList.remove('dragging');
-  if (d.ghost) d.ghost.remove();
+  if (d && d.ghost) d.ghost.remove();
+  return d;
+}
+function rsUp(e) {
+  if (RS.drag && e.pointerId !== RS.drag.id) return;
+  const d = rsEnd(); if (!d) return;
   if (!d.on) { // แตะ = เลือก/ยกเลิกเลือก
     RS.sel = RS.sel && RS.sel.u === d.u && RS.sel.from === d.from ? null : { u: d.u, from: d.from };
     RS.selAt = Date.now();
     return renderRoster();
   }
-  if (d.zone) rsMove(d.u, d.from, d.zone.dataset.day);
+  const z = rsHit(e.clientX, e.clientY) || d.zone;
+  if (z) rsMove(d.u, d.from, z.dataset.day);
   RS.sel = null; renderRoster();
 }
+function rsCancel() { const d = rsEnd(); if (d && d.on) renderRoster(); } // ถูกยกเลิก = ไม่ย้าย
+function rsCleanup() { document.querySelectorAll('.dchip.ghost').forEach(g => g.remove()); document.body.classList.remove('dragging'); }
+window.addEventListener('blur', () => { if (RS.drag) rsCancel(); });
+window.addEventListener('hashchange', () => { if (RS.drag) rsEnd(); rsCleanup(); document.body.classList.remove('roster-mode'); });
 
 PAGES.settings = () => {
   if (!isAdmin()) return PAGES.home();
@@ -941,6 +959,7 @@ const A = {
     RS.list.forEach((u, i) => { RS.map[u.username] = new Set([String(i % 5 + 1)]); });
     RS.dirty = true; RS.sel = null; renderRoster();
   },
+  rsUnsel() { RS.sel = null; renderRoster(); },
   rsClear() {
     if (!UI.confirm('เอาทุกคนออกจากเวร?')) return;
     RS.list.forEach(u => { RS.map[u.username] = new Set(); });
