@@ -13,6 +13,7 @@
     settings: { tint: C, d: `<path d="M16 4.5v3.5M16 24v3.5M4.5 16H8M24 16h3.5M7.9 7.9l2.5 2.5M21.6 21.6l2.5 2.5M7.9 24.1l2.5-2.5M21.6 10.4l2.5-2.5" fill="none" stroke-width="4.2"/><circle cx="16" cy="16" r="8.2" fill="${T}"/><circle cx="16" cy="16" r="3.2" fill="${W}"/>` },
     user: { tint: M, d: `<circle cx="16" cy="11" r="5.6" fill="${M}"/><path d="M5.5 27.5c0-6 4.6-9.5 10.5-9.5s10.5 3.5 10.5 9.5z" fill="${S}"/>` },
     record: { tint: L, d: `<rect x="6" y="5" width="17" height="22.5" rx="3" fill="${L}"/><path d="M10.5 11h8M10.5 16h5" fill="none"/><path d="M19.5 25.5l-.6-3.6 8-8 3 3-8 8z" fill="${Y}"/><path d="M24.6 16.3l3 3" fill="none"/>` },
+    roster: { tint: '#FBCFE8', d: `<rect x="4.5" y="7" width="23" height="20.5" rx="3.5" fill="${W}"/><path d="M4.5 10.5A3.5 3.5 0 0 1 8 7h16a3.5 3.5 0 0 1 3.5 3.5V13h-23z" fill="${T}"/><path d="M10.5 4.5v5M21.5 4.5v5" fill="none"/><rect x="8.5" y="16.5" width="5" height="4" rx="1.2" fill="${Y}"/><rect x="18.5" y="16.5" width="5" height="4" rx="1.2" fill="${P}"/><rect x="8.5" y="22" width="5" height="3" rx="1" fill="${L}" stroke-width="1.6"/>` },
     logout: { tint: P, d: `<path d="M14 6H8.5A2.5 2.5 0 0 0 6 8.5v15A2.5 2.5 0 0 0 8.5 26H14" fill="${P}"/><path d="M13 16h14M22 10.5l5.5 5.5-5.5 5.5" fill="none"/>` }
   };
   window.ICONS = ICONS;

@@ -293,3 +293,24 @@ tr:last-child td { border-bottom: 0; }
 :root[data-theme="dark"] .tabbar { box-shadow: 0 4px 0 #03100F, 0 10px 24px rgba(0,0,0,.4); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tabbar a.on { color: var(--line); } }
 :root[data-theme="dark"] .tabbar a.on { color: var(--line); }
+
+/* ---------- จัดเวร (ลากวาง) ---------- */
+.dz { padding: 10px 12px 12px; transition: background .15s, transform .15s, box-shadow .15s; }
+.dz + .dz, .days-grid { margin-top: 12px; }
+.days-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+@media (min-width: 640px) { .days-grid { grid-template-columns: repeat(5, 1fr); } .days-grid .dz-body { flex-direction: column; align-items: stretch; } }
+.days-grid > .card { margin-top: 0; }
+.dz-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-family: 'Mitr'; }
+.dz-day { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; background: var(--dc); color: #12303F; border: 2px solid var(--line); font-weight: 600; flex: none; }
+.dz-body { display: flex; flex-wrap: wrap; gap: 6px; min-height: 40px; align-items: center; }
+.dz.pool { background: color-mix(in srgb, var(--warn-bg) 55%, var(--card)); border-style: dashed; }
+.dz.target { box-shadow: 0 3px 0 var(--line), 0 0 0 3px color-mix(in srgb, var(--teal) 35%, transparent); cursor: pointer; }
+.dz.over { background: var(--ok-bg); transform: scale(1.015); box-shadow: 0 3px 0 var(--line), 0 0 0 4px var(--teal); }
+.dchip { display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px 6px 6px; border-radius: 999px; background: var(--card); border: 2px solid var(--line); box-shadow: 0 2px 0 var(--line); font-size: .9rem; cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none; white-space: nowrap; transition: transform .12s, opacity .12s; }
+.dchip b { display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 4px; border-radius: 12px; background: var(--mint); color: #12303F; font: 600 .78rem 'Mitr'; }
+.dchip:active { cursor: grabbing; }
+.dchip.sel { background: var(--teal); color: #fff; transform: translateY(-2px); }
+.dchip.sel b { background: #fff; }
+.dchip.lifted { opacity: .3; }
+.dchip.ghost { position: fixed; left: 0; top: 0; z-index: 90; pointer-events: none; box-shadow: 0 10px 24px rgba(0,0,0,.25); background: var(--teal); color: #fff; }
+body.dragging { cursor: grabbing; user-select: none; -webkit-user-select: none; }

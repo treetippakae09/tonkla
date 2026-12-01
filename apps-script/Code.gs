@@ -309,6 +309,29 @@ ACTIONS.userSave = function (req, u) {
   });
 };
 
+/** จัดเวรทั้งห้องในครั้งเดียว (เฉพาะครูแอดมิน): map = { username: '1,3' } — เขียนทั้งคอลัมน์ทีเดียวให้เร็ว */
+ACTIONS.dutyRosterSave = function (req, u) {
+  need_(u.role === 'admin', 'เฉพาะครูแอดมินเท่านั้นที่จัดเวรได้');
+  var map = req.map || {};
+  return lock_(function () {
+    var rows = read_('Users'), col = SCHEMA.Users.indexOf('dutyDay') + 1, changed = 0;
+    if (!rows.length) return { changed: 0 };
+    var vals = rows.map(function (r) {
+      if (r.role === 'student' && map.hasOwnProperty(r.username)) {
+        var v = String(map[r.username] || '').split(',').filter(function (d) { return /^[1-5]$/.test(d); })
+          .filter(function (d, i, a) { return a.indexOf(d) === i; }).sort().join(',');
+        if (v !== r.dutyDay) { r.dutyDay = v; changed++; }
+      }
+      return [r.dutyDay];
+    });
+    if (changed) {
+      sh_('Users').getRange(2, col, vals.length, 1).setNumberFormat('@').setValues(vals);
+      delete _readMemo.Users; bust_('Users');
+    }
+    return { changed: changed };
+  });
+};
+
 ACTIONS.userDelete = function (req, u) {
   need_(u.role === 'admin', 'เฉพาะครูแอดมิน');
   need_(req.username !== u.username, 'ลบบัญชีตัวเองไม่ได้');

@@ -190,7 +190,7 @@ function route() {
   if (!S.user) return;
   const [p, ...args] = location.hash.replace(/^#\/?/, '').split('/');
   S.nav++;
-  const key = p === 'act' ? 'act-' + (args[0] || 'normal') : p === 'review' ? 'act-' + (args[0] || 'normal') : p;
+  const key = p === 'roster' ? 'duty' : p === 'act' ? 'act-' + (args[0] || 'normal') : p === 'review' ? 'act-' + (args[0] || 'normal') : p;
   document.querySelectorAll('.tabbar a').forEach(a => a.classList.toggle('on', a.dataset.r === (key || 'home')));
   window.scrollTo(0, 0);
   (PAGES[p] || PAGES.home)(...args);
@@ -360,7 +360,7 @@ function renderDuty() {
   const withImg = DT.rows.filter(r => r.fileId), noImg = DT.rows.filter(r => !r.fileId);
   const c = st => DT.rows.filter(r => r.status === st).length;
   const pend = withImg.filter(r => r.status === 'pending').length;
-  view(`<div class="sec-title"><h2>${ic('duty','hi')}ตรวจเวรประจำวัน</h2></div>
+  view(`<div class="sec-title"><h2>${ic('duty','hi')}ตรวจเวรประจำวัน</h2>${isAdmin() ? `<a class="btn sm sea" href="#/roster">${ic('roster', 'in')} จัดเวร</a>` : ''}</div>
     <div class="card pad"><label style="margin:0">วันที่<input type="date" value="${DT.date}" onchange="A.dutyDate(this.value)"></label>
     <div class="row wrap mt"><span class="chip warn">รอตรวจ ${c('pending')}</span><span class="chip ok">สะอาด ${c('clean')}</span><span class="chip bad">ไม่สะอาด ${c('dirty')}</span><span class="chip">ยังไม่ส่ง ${c('none')}</span></div>
     ${pend ? `<button class="btn ok block big mt" onclick="A.dutyAllClean()">✓ สะอาดทั้งหมด (${pend} คนที่รอตรวจ)</button>` : ''}
@@ -529,7 +529,7 @@ function renderUsers() {
   const rows = ST.tab === 'tea' ? teas : stus;
   view(`<div class="sec-title"><h2>${ic('students','hi')}จัดการผู้ใช้</h2>${isAdmin() ? `<button class="btn sm primary" onclick="A.userForm(null,'${ST.tab === 'tea' ? 'teacher' : 'student'}')">+ เพิ่ม</button>` : ''}</div>
     ${seg(tabs, ST.tab, 'A.stTab')}
-    ${ST.tab === 'stu' ? `<p class="small muted" style="margin:-4px 4px 10px">${stus.length} คน · แตะชื่อเพื่อกำหนดหัวหน้าห้อง/รองฯ และวันเวร</p>` : ''}
+    ${ST.tab === 'stu' ? `<div class="row mb" style="margin-top:-4px"><p class="small muted grow" style="margin:0 4px">${stus.length} คน · แตะชื่อเพื่อแก้ไข/ตั้งหัวหน้าห้อง</p>${isAdmin() ? `<a class="btn sm sea" href="#/roster">${ic('roster', 'in')} จัดเวรแบบลากวาง</a>` : ''}</div>` : ''}
     <div class="list">${rows.map(u => `<div class="li${isAdmin() ? ' tap' : ''}" ${isAdmin() ? `onclick="A.userForm('${esc(u.username)}')"` : ''}>
       <span class="no">${u.role === 'student' ? esc(u.no) : u.role === 'admin' ? '⭐' : '👩‍🏫'}</span>
       <div class="grow"><div class="t">${esc(u.firstName)} ${u.nickname ? `<span class="muted small">(${esc(u.nickname)})</span>` : ''} ${u.active ? '' : '<span class="chip bad">ปิดใช้งาน</span>'}</div>
@@ -552,6 +552,111 @@ function parseBulk(text) {
 }
 
 /* ============================== ตั้งค่า ============================== */
+/* ============================== จัดเวร (ลากวาง) — เฉพาะครูแอดมิน ============================== */
+const RS = { map: {}, list: [], sel: null, dirty: false, drag: null };
+const RS_DAYS = [1, 2, 3, 4, 5];
+const RS_COLOR = { 1: '#FDE68A', 2: '#FBCFE8', 3: '#BBF7D0', 4: '#FED7AA', 5: '#BFDBFE' };
+
+PAGES.roster = async () => {
+  if (!isAdmin()) { UI.toast('เฉพาะครูแอดมินเท่านั้นที่จัดเวรได้', 'err'); return PAGES.duty(); }
+  if (RS.dirty && RS.list.length) return renderRoster();
+  const nav = S.nav; skeleton();
+  try {
+    const list = await api('usersList');
+    if (nav !== S.nav) return;
+    RS.list = list.filter(u => u.role === 'student' && u.active).sort((a, b) => num(a.no) - num(b.no));
+    RS.map = {};
+    RS.list.forEach(u => { RS.map[u.username] = new Set(String(u.dutyDay || '').split(',').filter(d => /^[1-5]$/.test(d))); });
+    RS.sel = null; RS.dirty = false;
+    renderRoster();
+  } catch (e) { view(`<div class="card pad">⚠️ ${esc(e.message)}</div>`); }
+};
+
+function rsChip(u, from) {
+  const sel = RS.sel && RS.sel.u === u.username && RS.sel.from === from;
+  return `<span class="dchip${sel ? ' sel' : ''}" data-u="${esc(u.username)}" data-from="${from}"><b>${esc(u.no)}</b>${esc(u.nickname || u.firstName.replace(/^(ด\.ช\.|ด\.ญ\.|นาย|นางสาว|น\.ส\.)/, '').split(' ')[0])}</span>`;
+}
+function renderRoster() {
+  const pool = RS.list.filter(u => !RS.map[u.username].size);
+  const per = RS_DAYS.map(d => RS.list.filter(u => RS.map[u.username].has(String(d))));
+  const avg = RS.list.length / 5;
+  view(`<div class="sec-title"><a class="btn ghost sm" href="#/duty">‹ กลับ</a><h2>${ic('roster', 'hi')}จัดเวร</h2></div>
+    <p class="small muted" style="margin:-4px 4px 12px"><b>ลากชื่อ</b>ไปวางที่วัน หรือ<b>แตะชื่อ แล้วแตะวัน</b> · ลากกลับมาที่ “ยังไม่มีเวร” เพื่อเอาออก</p>
+    <div class="row wrap mb"><button class="btn sm" onclick="A.rsAuto()">✨ จัดอัตโนมัติ (เฉลี่ยเท่ากัน)</button><button class="btn sm bad" onclick="A.rsClear()">ล้างทั้งหมด</button></div>
+    <div class="card dz pool${RS.sel ? ' target' : ''}" data-day="0">
+      <div class="dz-head"><b>ยังไม่มีเวร</b><span class="chip ${pool.length ? 'warn' : 'ok'}">${pool.length ? pool.length + ' คน' : 'จัดครบแล้ว ✓'}</span></div>
+      <div class="dz-body">${pool.map(u => rsChip(u, 0)).join('') || '<span class="small muted">ลากชื่อมาวางที่นี่เพื่อเอาออกจากเวร</span>'}</div>
+    </div>
+    <div class="days-grid">${RS_DAYS.map((d, i) => `
+      <div class="card dz${RS.sel ? ' target' : ''}" data-day="${d}" style="--dc:${RS_COLOR[d]}">
+        <div class="dz-head"><span class="dz-day">${DAYS[d]}</span><b>วัน${['', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์'][d]}</b>
+          <span class="chip ${per[i].length < Math.floor(avg) ? 'warn' : 'info'} right">${per[i].length} คน</span></div>
+        <div class="dz-body">${per[i].map(u => rsChip(u, d)).join('') || '<span class="small muted">ยังไม่มีคน</span>'}</div>
+      </div>`).join('')}</div>
+    <div class="sticky-foot"><div class="sum">${RS.dirty ? '<b style="font-size:1rem;color:var(--warn)">ยังไม่ได้บันทึก</b>' : 'บันทึกแล้ว ✓'}<br>${RS.list.length - pool.length}/${RS.list.length} คนมีเวร</div>
+      <button class="btn primary" onclick="A.rsSave(this)" ${RS.dirty ? '' : 'disabled'}>💾 บันทึกการจัดเวร</button></div>`);
+  rsBind();
+}
+function rsMove(u, from, to) {
+  const set = RS.map[u]; if (!set) return;
+  from = String(from); to = String(to);
+  if (from === to) return;
+  if (from !== '0') set.delete(from);
+  if (to !== '0') set.add(to); else if (from === '0') return;
+  RS.dirty = true;
+}
+function rsBind() {
+  const root = $('#view');
+  root.querySelectorAll('.dchip').forEach(ch => ch.addEventListener('pointerdown', rsDown));
+  root.querySelectorAll('.dz').forEach(z => z.addEventListener('click', e => {
+    if (!RS.sel || e.target.closest('.dchip') || Date.now() - RS.selAt < 120) return;
+    rsMove(RS.sel.u, RS.sel.from, z.dataset.day); RS.sel = null; renderRoster();
+  }));
+}
+function rsDown(e) {
+  if (e.button > 0) return;
+  const ch = e.currentTarget;
+  RS.drag = { el: ch, u: ch.dataset.u, from: ch.dataset.from, x: e.clientX, y: e.clientY, on: false, ghost: null, zone: null, raf: 0, py: e.clientY };
+  ch.setPointerCapture(e.pointerId);
+  ch.addEventListener('pointermove', rsMoveEv);
+  ch.addEventListener('pointerup', rsUp, { once: true });
+  ch.addEventListener('pointercancel', rsUp, { once: true });
+}
+function rsMoveEv(e) {
+  const d = RS.drag; if (!d) return;
+  d.py = e.clientY;
+  if (!d.on) {
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
+    d.on = true;
+    d.ghost = d.el.cloneNode(true); d.ghost.classList.add('ghost'); document.body.appendChild(d.ghost);
+    d.el.classList.add('lifted'); document.body.classList.add('dragging');
+    const loop = () => { // เลื่อนจออัตโนมัติเมื่อลากใกล้ขอบ
+      if (!RS.drag || !RS.drag.on) return;
+      const y = RS.drag.py, h = innerHeight;
+      if (y < 90) scrollBy(0, -Math.ceil((90 - y) / 6)); else if (y > h - 120) scrollBy(0, Math.ceil((y - (h - 120)) / 6));
+      RS.drag.raf = requestAnimationFrame(loop);
+    };
+    d.raf = requestAnimationFrame(loop);
+  }
+  d.ghost.style.transform = `translate(${e.clientX - 30}px, ${e.clientY - 22}px) rotate(-4deg)`;
+  const z = document.elementFromPoint(e.clientX, e.clientY)?.closest('.dz');
+  if (z !== d.zone) { if (d.zone) d.zone.classList.remove('over'); if (z) z.classList.add('over'); d.zone = z; }
+}
+function rsUp() {
+  const d = RS.drag; RS.drag = null; if (!d) return;
+  d.el.removeEventListener('pointermove', rsMoveEv);
+  cancelAnimationFrame(d.raf);
+  document.body.classList.remove('dragging');
+  if (d.ghost) d.ghost.remove();
+  if (!d.on) { // แตะ = เลือก/ยกเลิกเลือก
+    RS.sel = RS.sel && RS.sel.u === d.u && RS.sel.from === d.from ? null : { u: d.u, from: d.from };
+    RS.selAt = Date.now();
+    return renderRoster();
+  }
+  if (d.zone) rsMove(d.u, d.from, d.zone.dataset.day);
+  RS.sel = null; renderRoster();
+}
+
 PAGES.settings = () => {
   if (!isAdmin()) return PAGES.home();
   return load('settingsGet', {}, s => {
@@ -594,7 +699,7 @@ PAGES.me = () => {
       ${link('#/act/special', 'special', 'กิจกรรมพิเศษ')}
       ${link('#/score', 'score', isTeacher() ? 'คะแนนและเกรด' : 'คะแนนของฉัน')}
       ${isTeacher() ? link('#/ledger', 'ledger', 'รายรับ-รายจ่าย') + link('#/students', 'students', 'นักเรียนและครู') : ''}
-      ${isAdmin() ? link('#/settings', 'settings', 'ตั้งค่าระบบ') : ''}
+      ${isAdmin() ? link('#/roster', 'roster', 'จัดเวร (ลากวาง)') + link('#/settings', 'settings', 'ตั้งค่าระบบ') : ''}
     </div>
     <div class="sec-title"><h3>เปลี่ยนรหัสผ่าน</h3></div>
     <form class="card pad" onsubmit="A.changePw(event)"><label>รหัสผ่านเดิม<input name="o" type="password" required></label><label>รหัสผ่านใหม่<input name="n" type="password" required></label><button class="btn primary block">บันทึกรหัสใหม่</button></form>
@@ -828,6 +933,27 @@ const A = {
       await html2pdf().set({ margin: 10, filename: `คะแนนหน้าที่พลเมือง_${st.roomName || ''}.pdf`, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true }, jsPDF: { format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'] } }).from(html).save();
     } catch (e) { UI.toast(e.message, 'err'); }
     btn.disabled = false;
+  },
+
+  /* ----- roster ----- */
+  rsAuto() {
+    if (!UI.confirm('จัดเวรใหม่ทั้งห้องอัตโนมัติ (เรียงตามเลขที่ วนจันทร์–ศุกร์ คนละ 1 วัน)?')) return;
+    RS.list.forEach((u, i) => { RS.map[u.username] = new Set([String(i % 5 + 1)]); });
+    RS.dirty = true; RS.sel = null; renderRoster();
+  },
+  rsClear() {
+    if (!UI.confirm('เอาทุกคนออกจากเวร?')) return;
+    RS.list.forEach(u => { RS.map[u.username] = new Set(); });
+    RS.dirty = true; RS.sel = null; renderRoster();
+  },
+  async rsSave(btn) {
+    btn.disabled = true;
+    const map = {}; RS.list.forEach(u => { map[u.username] = [...RS.map[u.username]].sort().join(','); });
+    try {
+      const d = await api('dutyRosterSave', { map });
+      RS.dirty = false; bust('usersList', 'dutyList', 'dutyMy', 'dashboard');
+      await refreshBoot(); UI.toast(`บันทึกการจัดเวรแล้ว ✓ (เปลี่ยน ${d.changed} คน)`, 'ok'); renderRoster();
+    } catch (e) { UI.toast(e.message, 'err'); btn.disabled = false; }
   },
 
   /* ----- users ----- */
