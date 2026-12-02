@@ -161,7 +161,7 @@ function applyBoot(d) {
   S.students.forEach(s => { S.smap[s.username] = s; });
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#roomName').textContent = [S.settings.roomName, S.settings.term].filter(Boolean).join(' · ');
-  $('#avatar').textContent = (S.user.nickname || S.user.firstName || '?').trim().charAt(0);
+  $('#avatar').textContent = ((S.user.nickname || S.user.firstName || '?').trim().match(/^[เแโใไ]?./) || ['?'])[0]; // สระหน้าไม่อยู่เดี่ยว
   route();
 }
 function showLogin() { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); }
@@ -178,7 +178,8 @@ $('#loginForm').addEventListener('submit', async e => {
   try {
     const d = await api('login', { username: f.username.value.trim(), password: f.password.value.trim() });
     S.token = d.token; store('npd_token', d.token);
-    f.reset(); location.hash = '#/home';
+    f.reset();
+    if (!location.hash || /^#\/?(home)?$/.test(location.hash)) location.hash = '#/home'; // มาจากลิงก์ LINE = ไปหน้านั้นต่อ
     await boot();
   } catch (err) { UI.toast(err.message, 'err'); }
   btn.disabled = false;
@@ -345,7 +346,7 @@ PAGES.ledger = () => {
 
 /* ============================== เวร ============================== */
 const DT = { date: '', rows: [] };
-PAGES.duty = () => isTeacher() ? dutyTeacher(DT.date || S.today) : dutyStudent();
+PAGES.duty = (date) => isTeacher() ? dutyTeacher(/^\d{4}-\d{2}-\d{2}$/.test(date || '') ? date : DT.date || S.today) : dutyStudent();
 
 async function dutyTeacher(date) {
   DT.date = date; const nav = S.nav;
@@ -366,6 +367,7 @@ function renderDuty() {
     <div class="card pad"><label style="margin:0">วันที่<input type="date" value="${DT.date}" onchange="A.dutyDate(this.value)"></label>
     <div class="row wrap mt"><span class="chip warn">รอตรวจ ${c('pending')}</span><span class="chip ok">สะอาด ${c('clean')}</span><span class="chip bad">ไม่สะอาด ${c('dirty')}</span><span class="chip">ยังไม่ส่ง ${c('none')}</span></div>
     ${pend ? `<button class="btn ok block big mt" onclick="A.dutyAllClean()">✓ สะอาดทั้งหมด (${pend} คนที่รอตรวจ)</button>` : ''}
+    ${DT.date === S.today && DT.rows.some(r => r.onDuty && r.status === 'none') ? `<button class="btn warn block mt" onclick="A.dutyRemind(this)">🔔 ทวงเวร (${DT.rows.filter(r => r.onDuty && r.status === 'none').length} คนยังไม่ส่ง)</button>` : ''}
     ${DT.rows.length ? `<button class="btn line block mt" onclick="A.dutyNotify(this)">📣 ส่งรายงานเวรเข้า LINE</button>` : ''}</div>
     ${withImg.length ? `<div class="sec-title"><h3>📸 ภาพที่นักเรียนส่ง</h3></div><div class="pgrid">${withImg.map(dutyCard).join('')}</div>` : ''}
     ${noImg.length ? `<div class="sec-title"><h3>👥 เวรวันนี้ (ไม่มีภาพ)</h3></div><div class="list">${noImg.map(r => `<div class="mini"><div class="grow">${stuLine(r.username)}<div class="small">${statusChip(r.status)}</div></div>
@@ -411,6 +413,7 @@ const ACT_OPEN = new Set(); // การ์ดที่เสร็จสิ้�
 PAGES.act = (kind, id) => {
   kind = kindOf(kind);
   if (isTeacher()) return id ? reviewPage(kind, id) : actTeacher(kind);
+  S.openAct = id || null; // มาจากการ์ด LINE → เปิดฟอร์มส่งงานนั้นทันที
   return actStudent(kind);
 };
 PAGES.review = (kind) => isTeacher() ? reviewPage(kindOf(kind)) : PAGES.home();
@@ -491,7 +494,16 @@ function actStudent(kind) {
       ${kind === 'assembly' ? '<p class="small muted" style="margin:-4px 4px 12px">วันที่มีเข้าแถว สรุปความรู้ที่ได้จากหน้าเสาธงส่งครู ครูอนุมัติแล้วได้คะแนน</p>' : ''}
       ${open.map(a => actStudentCard(a, kind)).join('') || (done.length ? '' : empty('ยังไม่มี' + KIND_TH[kind]))}
       ${done.length ? `<div class="sec-title"><h3>✓ เสร็จสิ้นแล้ว (${done.length})</h3></div>${done.map(a => actStudentCard(a, kind)).join('')}` : ''}`);
+    actOpenLinked(list);
   });
+}
+function actOpenLinked(list) {
+  const id = S.openAct; if (!id) return;
+  const a = list.find(x => x.id === id); if (!a) return; // ยังโหลดไม่ถึง รอรอบถัดไป
+  S.openAct = null;
+  if (a.closed) { ACT_OPEN.add(id); UI.toast('กิจกรรมนี้ครูปิดรับส่งแล้ว', 'err'); return route(); }
+  if (a.my && a.my.status === 'approved') return UI.toast('งานนี้ครูอนุมัติแล้ว 🎉', 'ok');
+  A.submitForm(id);
 }
 function actStudentCard(a, kind) {
   const m = a.my, st = m ? m.status : 'none', exp = !a.closed || ACT_OPEN.has(a.id);
@@ -749,7 +761,7 @@ PAGES.settings = () => {
 PAGES.me = () => {
   const u = S.user;
   const link = (h, icon, t) => `<a class="li tap" href="${h}" style="text-decoration:none;color:inherit">${icBadge(icon, 'sm')}<div class="grow t">${t}</div><span class="muted">›</span></a>`;
-  view(`<div class="card pad row"><div class="avatar" style="margin:0;width:56px;height:56px;font-size:1.4rem">${esc((u.nickname || u.firstName).charAt(0))}</div>
+  view(`<div class="card pad row"><div class="avatar" style="margin:0;width:56px;height:56px;font-size:1.4rem">${esc(((u.nickname || u.firstName).match(/^[เแโใไ]?./) || ['?'])[0])}</div>
     <div class="grow"><h3>${esc(u.firstName)}</h3><div class="small muted">${esc(u.username)} · ${ROLE_TH[u.role]}${u.classRole ? ' · ' + CLASSROLE_TH[u.classRole] : ''}</div></div></div>
     <div class="sec-title"><h3>เมนู</h3></div>
     <div class="list">
@@ -850,6 +862,13 @@ const A = {
   async _dutySend(items, undo) {
     try { await api('dutyCheck', { date: DT.date, items }); bust('dashboard', 'scoreCompute'); S.cache.set('dutyList' + JSON.stringify({ date: DT.date }), { date: DT.date, rows: DT.rows }); }
     catch (e) { UI.toast(e.message, 'err'); undo(); }
+  },
+  async dutyRemind(btn) {
+    if (!UI.confirm('ส่งการ์ด “อย่าลืมรายงานเวรนะ” พร้อมรายชื่อคนที่ยังไม่ส่งเข้ากลุ่ม LINE?')) return;
+    btn.disabled = true;
+    try { const d = await api('dutyRemind'); UI.toast(`ส่งการ์ดทวงเวรแล้ว (${d.count} คน) 🔔`, 'ok'); }
+    catch (e) { UI.toast(e.message, 'err'); }
+    btn.disabled = false;
   },
   async dutyNotify(btn) {
     if (!UI.confirm('ส่งการ์ด “รายงานเวรประจำวัน” พร้อมรายชื่อและสถานะไปที่ LINE OA?')) return;
@@ -1126,6 +1145,14 @@ async function refreshBoot() {
 
 /* ============================== start ============================== */
 document.querySelectorAll('[data-ic]').forEach(el => { el.innerHTML = ic(el.dataset.ic); });
+/* ลิงก์จากการ์ด LINE: ?go=act/normal/ID → #/act/normal/ID */
+(function () {
+  const q = new URLSearchParams(location.search), go = q.get('go');
+  if (!go) return;
+  q.delete('go');
+  const qs = q.toString();
+  history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + '#/' + go.replace(/^#?\/?/, ''));
+})();
 const DEMO_READY = DEMO ? new Promise((ok, no) => {
   const s = document.createElement('script'); s.src = 'js/demo.js';
   s.onload = () => window.NPD_DEMO_READY.then(ok, no); s.onerror = no;
