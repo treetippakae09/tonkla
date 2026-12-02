@@ -25,7 +25,7 @@ var SCHEMA = {
   SavingRecords: ['dayId', 'username', 'cash', 'paid', 'extra', 'by', 'ts'],
   Ledger:        ['id', 'date', 'type', 'amount', 'desc', 'by', 'ts'],
   Duty:          ['id', 'date', 'username', 'fileId', 'status', 'checkedBy', 'note', 'ts'],
-  Activities:    ['id', 'kind', 'date', 'title', 'detail', 'question', 'points', 'due', 'createdBy', 'ts', 'active'],
+  Activities:    ['id', 'kind', 'date', 'title', 'detail', 'question', 'points', 'due', 'createdBy', 'ts', 'active', 'closed'],
   Submissions:   ['id', 'activityId', 'username', 'answer', 'fileId', 'status', 'points', 'reviewedBy', 'note', 'ts']
 };
 
@@ -36,7 +36,7 @@ var DEFAULT_SETTINGS = {
   appUrl: '',
   lineToken: '',
   lineTo: '',
-  w_saving: '25', w_duty: '25', w_act: '30', w_special: '20',
+  w_saving: '20', w_duty: '20', w_act: '25', w_special: '15', w_assembly: '20', // รวม 100
   t_duty: '10',     // จำนวนครั้งทำเวรสะอาดที่ได้คะแนนเต็ม
   t_special: '0',   // คะแนนกิจกรรมพิเศษที่ได้เต็ม (0 = ใช้คะแนนรวมของทุกกิจกรรมพิเศษ)
   gradeScale: JSON.stringify([[80, '4'], [75, '3.5'], [70, '3'], [65, '2.5'], [60, '2'], [55, '1.5'], [50, '1'], [0, '0']])
@@ -88,6 +88,11 @@ function sh_(name) {
     s.getRange(1, 1, s.getMaxRows(), h.length).setNumberFormat('@'); // เก็บเป็นข้อความ กันเลข 0 นำหน้าหาย
     s.getRange(1, 1, 1, h.length).setValues([h]).setFontWeight('bold');
     s.setFrozenRows(1);
+  }
+  else if (s.getLastColumn() < SCHEMA[name].length) { // เพิ่มหัวคอลัมน์ใหม่ให้ชีตเดิม (อัปเดตเวอร์ชัน)
+    var hh = SCHEMA[name], lc = s.getLastColumn();
+    s.getRange(1, lc + 1, Math.max(1, s.getMaxRows()), hh.length - lc).setNumberFormat('@');
+    s.getRange(1, 1, 1, hh.length).setValues([hh]).setFontWeight('bold');
   }
   _sheetMemo[name] = s;
   return s;
@@ -350,7 +355,7 @@ ACTIONS.settingsGet = function (req, u) {
   var s = settings_();
   s.lineTokenSet = !!s.lineToken;
   s.lineToken = s.lineToken ? '••••' + s.lineToken.slice(-6) : '';
-  s.detectedGroups = PropertiesService.getScriptProperties().getProperty('LINE_GROUPS') || '';
+  s.detectedGroups = lineGroups_().join(',');
   return s;
 };
 
@@ -595,11 +600,13 @@ ACTIONS.dutyMy = function (req, u) {
 
 /* ---------- กิจกรรม / กิจกรรมพิเศษ ---------- */
 
-function cleanAct_(a) { return { id: a.id, kind: a.kind, date: a.date, title: a.title, detail: a.detail, question: a.question, points: num_(a.points), due: a.due, createdBy: a.createdBy }; }
+/** ประเภท: normal = กิจกรรม, special = กิจกรรมพิเศษ, assembly = รายงานการเข้าแถว */
+function kindOf_(k) { return k === 'special' || k === 'assembly' ? k : 'normal'; }
+function cleanAct_(a) { return { id: a.id, kind: kindOf_(a.kind), date: a.date, title: a.title, detail: a.detail, question: a.question, points: num_(a.points), due: a.due, createdBy: a.createdBy, closed: a.closed === 'TRUE' }; }
 
 ACTIONS.actList = function (req, u) {
-  var kind = req.kind === 'special' ? 'special' : 'normal';
-  var acts = read_('Activities').filter(function (a) { return a.kind === kind && a.active !== 'FALSE'; })
+  var kind = kindOf_(req.kind);
+  var acts = read_('Activities').filter(function (a) { return kindOf_(a.kind) === kind && a.active !== 'FALSE'; })
     .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (a.ts < b.ts ? 1 : -1); });
   var subs = read_('Submissions');
   if (isTeacher_(u)) {
@@ -624,7 +631,7 @@ ACTIONS.actSave = function (req, u) {
   need_(isTeacher_(u), 'เฉพาะครู');
   var d = req.activity || {};
   need_(String(d.title || '').trim(), 'กรอกชื่อกิจกรรม');
-  var kind = d.kind === 'special' ? 'special' : 'normal';
+  var kind = kindOf_(d.kind);
   var res = lock_(function () {
     if (d.id) {
       var row = read_('Activities').filter(function (a) { return a.id === d.id; })[0];
@@ -633,13 +640,24 @@ ACTIONS.actSave = function (req, u) {
       update_('Activities', [row]);
       return { row: row, isNew: false };
     }
-    var o = { id: uid_(), kind: kind, date: d.date || today_(), title: d.title, detail: d.detail || '', question: d.question || '', points: num_(d.points) || 1, due: d.due || '', createdBy: u.username, ts: now_(), active: 'TRUE' };
+    var o = { id: uid_(), kind: kind, date: d.date || today_(), title: d.title, detail: d.detail || '', question: d.question || '', points: num_(d.points) || 1, due: d.due || '', createdBy: u.username, ts: now_(), active: 'TRUE', closed: 'FALSE' };
     append_('Activities', [o]);
     return { row: o, isNew: true };
   });
   var line = null;
   if (res.isNew && d.notify) line = lineSafe_(function () { return lineActivityCard_(res.row); });
   return { activity: cleanAct_(res.row), line: line };
+};
+
+/** เสร็จสิ้นกิจกรรม (ปิดรับส่ง) / เปิดรับส่งอีกครั้ง */
+ACTIONS.actClose = function (req, u) {
+  need_(isTeacher_(u), 'เฉพาะครู');
+  return lock_(function () {
+    var row = read_('Activities').filter(function (a) { return a.id === req.id; })[0];
+    need_(row, 'ไม่พบกิจกรรม');
+    row.closed = req.closed ? 'TRUE' : 'FALSE'; update_('Activities', [row]);
+    return { closed: row.closed === 'TRUE' };
+  });
 };
 
 ACTIONS.actDelete = function (req, u) {
@@ -655,6 +673,8 @@ ACTIONS.actSubmit = function (req, u) {
   need_(u.role === 'student', 'สำหรับนักเรียน');
   var act = read_('Activities').filter(function (a) { return a.id === req.activityId && a.active !== 'FALSE'; })[0];
   need_(act, 'ไม่พบกิจกรรม');
+  need_(act.closed !== 'TRUE', 'กิจกรรมนี้ปิดรับส่งแล้ว');
+  if (kindOf_(act.kind) === 'assembly') need_(String(req.answer || '').trim().length >= 10, 'กรุณาสรุปความรู้หน้าเสาธงอย่างน้อย 10 ตัวอักษร');
   need_(String(req.answer || '').trim() || req.image, 'กรุณาตอบคำถามหรือแนบภาพ');
   var fileId = req.image ? saveImage_(req.image, act.kind + '_' + u.username) : '';
   return lock_(function () {
@@ -680,7 +700,7 @@ ACTIONS.actSubs = function (req, u) {
     var a = acts[s.activityId];
     if (!a) return false;
     if (req.activityId && s.activityId !== req.activityId) return false;
-    if (req.kind && a.kind !== req.kind) return false;
+    if (req.kind && kindOf_(a.kind) !== req.kind) return false;
     if (req.status && s.status !== req.status) return false;
     return true;
   }).sort(function (a, b) { return a.ts < b.ts ? -1 : 1; }).map(function (s) {
@@ -735,8 +755,8 @@ ACTIONS.actRemind = function (req, u) {
 
 ACTIONS.scoreCompute = function (req, u) {
   var st = settings_();
-  var W = { saving: num_(st.w_saving), duty: num_(st.w_duty), act: num_(st.w_act), special: num_(st.w_special) };
-  var wsum = W.saving + W.duty + W.act + W.special || 1;
+  var W = { saving: num_(st.w_saving), duty: num_(st.w_duty), act: num_(st.w_act), special: num_(st.w_special), assembly: num_(st.w_assembly) };
+  var wsum = W.saving + W.duty + W.act + W.special + W.assembly || 1;
   var scale = [];
   try { scale = JSON.parse(st.gradeScale); } catch (e) { scale = JSON.parse(DEFAULT_SETTINGS.gradeScale); }
   scale.sort(function (a, b) { return b[0] - a[0]; });
@@ -744,18 +764,20 @@ ACTIONS.scoreCompute = function (req, u) {
   var sd = savingData_();
   var dutyClean = {};
   read_('Duty').forEach(function (r) { if (r.status === 'clean') dutyClean[r.username] = (dutyClean[r.username] || 0) + 1; });
-  var acts = {}, totalAct = 0, totalSpecial = 0;
+  var acts = {}, totalAct = 0, totalSpecial = 0, totalAssembly = 0;
   read_('Activities').forEach(function (a) {
     if (a.active === 'FALSE') return;
     acts[a.id] = a;
-    if (a.kind === 'special') totalSpecial += num_(a.points); else totalAct += num_(a.points);
+    var k = kindOf_(a.kind);
+    if (k === 'special') totalSpecial += num_(a.points); else if (k === 'assembly') totalAssembly += num_(a.points); else totalAct += num_(a.points);
   });
   var earned = {};
   read_('Submissions').forEach(function (s) {
     var a = acts[s.activityId];
     if (!a || s.status !== 'approved') return;
-    var e = earned[s.username] = earned[s.username] || { act: 0, special: 0 };
-    e[a.kind === 'special' ? 'special' : 'act'] += num_(s.points);
+    var e = earned[s.username] = earned[s.username] || { act: 0, special: 0, assembly: 0 };
+    var k = kindOf_(a.kind);
+    e[k === 'normal' ? 'act' : k] += num_(s.points);
   });
   var tDuty = num_(st.t_duty) || 1;
   var tSpecial = num_(st.t_special) || totalSpecial || 1;
@@ -765,8 +787,9 @@ ACTIONS.scoreCompute = function (req, u) {
 
   var rows = studs.map(function (s) {
     var sv = savingStatusOf_(sd, s.username);
-    var e = earned[s.username] || { act: 0, special: 0 };
+    var e = earned[s.username] || { act: 0, special: 0, assembly: 0 };
     var raw = {
+      assembly: totalAssembly ? Math.min(1, e.assembly / totalAssembly) : 0,
       saving: sd.days.length ? sv.covered / sd.days.length : 0,
       duty: Math.min(1, (dutyClean[s.username] || 0) / tDuty),
       act: totalAct ? Math.min(1, e.act / totalAct) : 0,
@@ -779,11 +802,11 @@ ACTIONS.scoreCompute = function (req, u) {
     for (var i = 0; i < scale.length; i++) if (pct + 1e-9 >= scale[i][0]) { grade = String(scale[i][1]); break; }
     return {
       no: s.no, username: s.username, firstName: s.firstName, nickname: s.nickname,
-      saving: sc.saving, duty: sc.duty, act: sc.act, special: sc.special, total: total, grade: grade,
-      detail: { savingCovered: sv.covered, savingDays: sd.days.length, savingCash: sv.cash, dutyClean: dutyClean[s.username] || 0, actEarned: e.act, specialEarned: e.special }
+      saving: sc.saving, duty: sc.duty, act: sc.act, special: sc.special, assembly: sc.assembly, total: total, grade: grade,
+      detail: { savingCovered: sv.covered, savingDays: sd.days.length, savingCash: sv.cash, dutyClean: dutyClean[s.username] || 0, actEarned: e.act, specialEarned: e.special, assemblyEarned: e.assembly }
     };
   });
-  return { weights: W, wsum: wsum, targets: { duty: tDuty, special: tSpecial, act: totalAct, savingDays: sd.days.length }, scale: scale, rows: rows, at: now_() };
+  return { weights: W, wsum: wsum, targets: { duty: tDuty, special: tSpecial, act: totalAct, assembly: totalAssembly, savingDays: sd.days.length }, scale: scale, rows: rows, at: now_() };
 };
 
 /* ---------- แดชบอร์ด ---------- */
@@ -793,33 +816,32 @@ ACTIONS.dashboard = function (req, u) {
   if (isTeacher_(u)) {
     var acts = {};
     read_('Activities').forEach(function (a) { if (a.active !== 'FALSE') acts[a.id] = a; });
-    var pend = { normal: 0, special: 0 };
-    read_('Submissions').forEach(function (s) { var a = acts[s.activityId]; if (a && s.status === 'pending') pend[a.kind === 'special' ? 'special' : 'normal']++; });
+    var pend = { normal: 0, special: 0, assembly: 0 };
+    read_('Submissions').forEach(function (s) { var a = acts[s.activityId]; if (a && s.status === 'pending') pend[kindOf_(a.kind)]++; });
     var dutyPending = 0, dutyToday = 0;
     read_('Duty').forEach(function (r) { if (r.date === today) { dutyToday++; if (r.status === 'pending') dutyPending++; } });
     var savedToday = read_('SavingDays').some(function (d) { return d.date === today; });
-    return { role: 'teacher', pendingAct: pend.normal, pendingSpecial: pend.special, dutyPending: dutyPending, dutyToday: dutyToday, savedToday: savedToday, students: students_().length, today: today };
+    return { role: 'teacher', pendingAct: pend.normal, pendingSpecial: pend.special, pendingAssembly: pend.assembly, dutyPending: dutyPending, dutyToday: dutyToday, savedToday: savedToday, students: students_().length, today: today };
   }
   var sv = savingStatusOf_(savingData_(), u.username);
   var duty = read_('Duty').filter(function (r) { return r.username === u.username && r.date === today; })[0];
   var mySubs = {};
   read_('Submissions').forEach(function (s) { if (s.username === u.username) mySubs[s.activityId] = s.status; });
-  var todo = { normal: 0, special: 0 };
+  var todo = { normal: 0, special: 0, assembly: 0 };
   read_('Activities').forEach(function (a) {
-    if (a.active === 'FALSE') return;
+    if (a.active === 'FALSE' || a.closed === 'TRUE') return;
     var st = mySubs[a.id];
-    if (!st || st === 'rejected') todo[a.kind === 'special' ? 'special' : 'normal']++;
+    if (!st || st === 'rejected') todo[kindOf_(a.kind)]++;
   });
   var wd = String(new Date(today + 'T12:00:00').getDay());
-  return { role: 'student', savingCash: sv.cash, savingBalance: sv.balance, dutyToday: String(u.dutyDay).split(',').indexOf(wd) >= 0, dutyStatus: duty ? duty.status : 'none', todoAct: todo.normal, todoSpecial: todo.special, today: today };
+  return { role: 'student', savingCash: sv.cash, savingBalance: sv.balance, dutyToday: String(u.dutyDay).split(',').indexOf(wd) >= 0, dutyStatus: duty ? duty.status : 'none', todoAct: todo.normal, todoSpecial: todo.special, todoAssembly: todo.assembly, today: today };
 };
 
 /* ============================== LINE OA ============================== */
 
 ACTIONS.lineTest = function (req, u) {
   need_(u.role === 'admin', 'เฉพาะครูแอดมิน');
-  linePush_([flexCard_('new', 'ทดสอบการแจ้งเตือน ✅', 'น้องพลเมืองดีเชื่อมต่อ LINE OA สำเร็จแล้ว', [], 'เปิดแอป')]);
-  return true;
+  return linePush_([flexCard_('new', 'ทดสอบการแจ้งเตือน ✅', 'น้องพลเมืองดีเชื่อมต่อ LINE OA สำเร็จแล้ว', [], 'เปิดแอป')]);
 };
 
 /** ส่งรายงานเวรประจำวันเข้า LINE: วันที่ + รายชื่อเวร + สถานะ */
@@ -838,17 +860,51 @@ ACTIONS.dutyNotify = function (req, u) {
 
 function lineSafe_(fn) { try { fn(); return 'sent'; } catch (e) { return 'LINE: ' + e.message; } }
 
+/* ---------- กลุ่ม LINE ที่ OA อยู่ (จดจำอัตโนมัติจาก Webhook) ---------- */
+function lineGroups_() { return (PropertiesService.getScriptProperties().getProperty('LINE_GROUPS') || '').split(',').filter(String); }
+function setLineGroups_(g) { PropertiesService.getScriptProperties().setProperty('LINE_GROUPS', g.slice(0, 10).join(',')); }
+
+function lineCall_(url, payload, token) {
+  var res = UrlFetchApp.fetch(url, {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + token }, payload: JSON.stringify(payload)
+  });
+  return { code: res.getResponseCode(), text: res.getContentText() };
+}
+
+/**
+ * ส่งการแจ้งเตือน
+ *  1) ถ้าตั้ง "ส่งถึง" ไว้ → ส่งไปที่ ID นั้น (คั่นหลาย ID ด้วย , ได้)
+ *  2) ถ้าเว้นว่าง และ OA อยู่ในกลุ่ม → ส่งเข้า "ทุกกลุ่ม" ที่ OA อยู่
+ *  3) ถ้ายังไม่มีกลุ่มเลย → Broadcast หาเพื่อน OA ทุกคน
+ */
 function linePush_(messages) {
   var st = settings_();
   need_(st.lineToken, 'ยังไม่ได้ตั้งค่า LINE Channel Access Token');
-  var url = st.lineTo ? 'https://api.line.me/v2/bot/message/push' : 'https://api.line.me/v2/bot/message/broadcast';
-  var payload = st.lineTo ? { to: st.lineTo, messages: messages } : { messages: messages };
-  var res = UrlFetchApp.fetch(url, {
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-    headers: { Authorization: 'Bearer ' + st.lineToken }, payload: JSON.stringify(payload)
+  var fixed = String(st.lineTo || '').split(',').map(function (x) { return x.trim(); }).filter(String);
+  var targets = fixed.length ? fixed : lineGroups_();
+  if (!targets.length) {
+    var r = lineCall_('https://api.line.me/v2/bot/message/broadcast', { messages: messages }, st.lineToken);
+    if (r.code !== 200) throw new Error('LINE ตอบกลับ ' + r.code + ': ' + r.text);
+    return { mode: 'broadcast', sent: 1 };
+  }
+  var ok = 0, dead = [], lastErr = '';
+  targets.forEach(function (to) {
+    var r = lineCall_('https://api.line.me/v2/bot/message/push', { to: to, messages: messages }, st.lineToken);
+    if (r.code === 200) ok++;
+    else { lastErr = r.code + ': ' + r.text; if (r.code === 400 || r.code === 403 || r.code === 404) dead.push(to); }
   });
-  if (res.getResponseCode() !== 200) throw new Error('LINE ตอบกลับ ' + res.getResponseCode() + ': ' + res.getContentText());
+  if (!fixed.length && dead.length) setLineGroups_(lineGroups_().filter(function (g) { return dead.indexOf(g) < 0; })); // ลบกลุ่มที่ OA ไม่อยู่แล้ว
+  if (!ok) throw new Error('ส่งเข้ากลุ่มไม่สำเร็จ (' + lastErr + ') ลองพิมพ์ข้อความในกลุ่ม 1 ครั้งแล้วส่งใหม่');
+  return { mode: 'group', sent: ok };
 }
+
+/** ลบกลุ่มออกจากรายการ (เช่น กลุ่มทดสอบ) */
+ACTIONS.lineGroupRemove = function (req, u) {
+  need_(u.role === 'admin', 'เฉพาะครูแอดมิน');
+  setLineGroups_(lineGroups_().filter(function (g) { return g !== req.id; }));
+  return true;
+};
 
 function thDate_(s, withDay) {
   if (!s) return '';
@@ -898,8 +954,8 @@ function infoBox_(th, rows) {
 
 /** ประกาศกิจกรรมใหม่ (ภาพ: มีภารกิจใหม่นะ!!) */
 function lineActivityCard_(a) {
-  var th = CARD_THEME.new, isSp = a.kind === 'special';
-  var rows = [{ type: 'text', text: (isSp ? '⭐ กิจกรรมพิเศษ' : '📌 กิจกรรม'), size: 'xs', color: th.accent, weight: 'bold' },
+  var th = CARD_THEME.new, k = kindOf_(a.kind);
+  var rows = [{ type: 'text', text: k === 'special' ? '⭐ กิจกรรมพิเศษ' : k === 'assembly' ? '🚩 รายงานการเข้าแถว' : '📌 กิจกรรม', size: 'xs', color: th.accent, weight: 'bold' },
     { type: 'text', text: a.title, wrap: true, weight: 'bold', size: 'md', color: '#1F2D3D' }];
   if (a.question) rows.push({ type: 'text', text: '❓ ' + a.question, wrap: true, size: 'sm', color: '#3B4A59' });
   rows.push({ type: 'text', text: '🏅 ' + num_(a.points) + ' คะแนน' + (a.due ? '   ⏰ ส่งภายใน ' + thDate_(a.due) : ''), size: 'xs', color: '#5B6B7A', wrap: true, margin: 'sm' });
@@ -969,18 +1025,20 @@ ACTIONS.lineMenuSend = function (req, u) {
 
 /** รับ webhook จาก LINE: จดจำ groupId + ตอบการ์ดเมนูเมื่อพิมพ์คำว่า "พด" */
 function lineWebhook_(body) {
-  var p = PropertiesService.getScriptProperties();
-  var groups = (p.getProperty('LINE_GROUPS') || '').split(',').filter(String);
+  var groups = lineGroups_();
   var keys = CFG.MENU_KEYWORDS.map(function (k) { return String(k).replace(/\s+/g, ''); });
   (body.events || []).forEach(function (ev) {
     var id = ev.source && (ev.source.groupId || ev.source.roomId);
-    if (id) { groups = groups.filter(function (g) { return g !== id; }); groups.unshift(id); } // กลุ่มล่าสุดอยู่หน้าสุด
+    if (id) {
+      groups = groups.filter(function (g) { return g !== id; });
+      if (ev.type !== 'leave') groups.unshift(id); // OA ถูกเชิญ/มีข้อความในกลุ่ม = จำไว้, ถูกนำออก = ลบทิ้ง
+    }
     try {
       var txt = ev.type === 'message' && ev.message && ev.message.type === 'text' ? String(ev.message.text).replace(/\s+/g, '') : '';
       if ((txt && keys.indexOf(txt) >= 0) || ev.type === 'join') lineReply_(ev.replyToken, [lineMenuCard_()]);
     } catch (e) {}
   });
-  p.setProperty('LINE_GROUPS', groups.slice(0, 5).join(','));
+  setLineGroups_(groups);
 }
 
 /* ============================== SETUP ============================== */

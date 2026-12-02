@@ -26,6 +26,7 @@
   Sheet.prototype.getLastRow = function () { return db[this.n].length; };
   Sheet.prototype.getRange = function (r, c, nr, nc) { return new Range(this.n, r, c, nr || 1, nc || 1); };
   Sheet.prototype.setFrozenRows = () => {};
+  Sheet.prototype.getLastColumn = function () { return (db[this.n][0] || []).length; };
   Sheet.prototype.deleteRow = function (r) { db[this.n].splice(r - 1, 1); persist(); };
   window.SpreadsheetApp = { getActiveSpreadsheet: () => ({
     getSheetByName: n => db[n] ? new Sheet(n) : null,

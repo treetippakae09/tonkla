@@ -207,6 +207,7 @@ PAGES.home = () => load('dashboard', {}, d => {
       ${tile('#/duty', 'duty', 'ตรวจเวร', `ส่งวันนี้ ${d.dutyToday} คน`, d.dutyPending)}
       ${tile('#/review/normal', 'act', 'อนุมัติกิจกรรม', 'รอตรวจ ' + d.pendingAct + ' รายการ', d.pendingAct)}
       ${tile('#/review/special', 'special', 'อนุมัติกิจกรรมพิเศษ', 'รอตรวจ ' + d.pendingSpecial + ' รายการ', d.pendingSpecial)}
+      ${tile('#/act/assembly', 'assembly', 'รายงานการเข้าแถว', d.pendingAssembly ? 'รอตรวจ ' + d.pendingAssembly + ' รายการ' : 'เปิดรายงานวันนี้', d.pendingAssembly || 0)}
       ${tile('#/ledger', 'ledger', 'รายรับ-รายจ่าย', 'เงินห้อง')}
       ${tile('#/score', 'score', 'คะแนนและเกรด', 'ตัดเกรด · ส่งออก')}
       ${tile('#/students', 'students', 'นักเรียน', d.students + ' คน')}
@@ -219,6 +220,7 @@ PAGES.home = () => load('dashboard', {}, d => {
       <a class="card stat" href="#/duty" style="text-decoration:none;color:inherit"><div class="l">${ic('duty', 'in')} เวรวันนี้</div><div class="v" style="font-size:1.15rem;margin:4px 0">${d.dutyToday ? 'มีเวร' : 'ไม่มีเวร'}</div>${d.dutyToday || d.dutyStatus !== 'none' ? statusChip(d.dutyStatus) : ''}</a>
     </div>
     <div class="tiles">
+      ${tile('#/act/assembly', 'assembly', 'รายงานการเข้าแถว', d.todoAssembly ? 'ยังไม่สรุป ' + d.todoAssembly + ' วัน' : 'ส่งครบแล้ว ✓', d.todoAssembly || 0)}
       ${tile('#/act/normal', 'act', 'กิจกรรม', d.todoAct ? 'ค้างส่ง ' + d.todoAct + ' งาน' : 'ส่งครบแล้ว ✓', d.todoAct)}
       ${tile('#/act/special', 'special', 'กิจกรรมพิเศษ', d.todoSpecial ? 'ยังไม่ส่ง ' + d.todoSpecial + ' งาน' : 'ส่งครบแล้ว ✓', d.todoSpecial)}
       ${tile('#/score', 'score', 'คะแนนของฉัน', 'ดูคะแนนสะสม')}
@@ -400,31 +402,46 @@ function dutyStudent() {
 }
 
 /* ============================== กิจกรรม / กิจกรรมพิเศษ ============================== */
-const KIND_TH = { normal: 'กิจกรรม', special: 'กิจกรรมพิเศษ' };
-const KIND_IC = { normal: ic('act', 'in'), special: ic('special', 'in') };
-const KIND_ICN = { normal: 'act', special: 'special' };
+const KIND_TH = { normal: 'กิจกรรม', special: 'กิจกรรมพิเศษ', assembly: 'รายงานการเข้าแถว' };
+const KIND_IC = { normal: ic('act', 'in'), special: ic('special', 'in'), assembly: ic('assembly', 'in') };
+const KIND_ICN = { normal: 'act', special: 'special', assembly: 'assembly' };
+const kindOf = k => (k === 'special' || k === 'assembly' ? k : 'normal');
+const ACT_OPEN = new Set(); // การ์ดที่เสร็จสิ้นแล้วแต่กดขยายดู
 
 PAGES.act = (kind, id) => {
-  kind = kind === 'special' ? 'special' : 'normal';
+  kind = kindOf(kind);
   if (isTeacher()) return id ? reviewPage(kind, id) : actTeacher(kind);
   return actStudent(kind);
 };
-PAGES.review = (kind) => isTeacher() ? reviewPage(kind === 'special' ? 'special' : 'normal') : PAGES.home();
+PAGES.review = (kind) => isTeacher() ? reviewPage(kindOf(kind)) : PAGES.home();
 
-function actTeacher(kind) {
-  return load('actList', { kind }, list => {
+function actTeacher(kind) { return load('actList', { kind }, list => actTeacherRender(kind, list)); }
+function actTeacherRender(kind, list) {
+  {
+    list = list || A._acts; A._acts = list;
+    const open = list.filter(a => !a.closed), done = list.filter(a => a.closed);
     const pend = list.reduce((a, x) => a + x.pending, 0);
-    view(`<div class="sec-title"><h2>${ic(KIND_ICN[kind], 'hi')}${KIND_TH[kind]}</h2><button class="btn primary sm" onclick="A.actForm('${kind}')">+ เพิ่ม</button></div>
+    const isAs = kind === 'assembly';
+    view(`<div class="sec-title"><h2>${ic(KIND_ICN[kind], 'hi')}${KIND_TH[kind]}</h2><button class="btn primary sm" onclick="A.actForm('${kind}')">${isAs ? '+ วันนี้มีเข้าแถว' : '+ เพิ่ม'}</button></div>
+      ${isAs ? '<p class="small muted" style="margin:-4px 4px 12px">วันที่มีเข้าแถว กด “+ วันนี้มีเข้าแถว” นักเรียนจะสรุปความรู้หน้าเสาธงส่งมา ครูอนุมัติแล้วได้คะแนนส่วนเข้าแถว</p>' : ''}
       ${pend ? `<a class="card banner" href="#/review/${kind}"><span class="ic">📥</span><div class="grow"><b class="h">รออนุมัติ ${pend} รายการ</b><div class="small muted">แตะเพื่อตรวจทั้งหมดในหน้าเดียว</div></div><span class="btn sm ok">ตรวจเลย</span></a>` : ''}
-      ${list.map(a => `<div class="card acard"><div class="row"><h3 class="grow">${esc(a.title)}</h3>${a.pending ? `<span class="chip warn">รอตรวจ ${a.pending}</span>` : ''}</div>
-        <div class="small muted">${thDate(a.date)} · ${fx(a.points)} คะแนน${a.due ? ' · ส่งภายใน ' + thDate(a.due) : ''}</div>
-        ${a.question ? `<div class="small" style="margin-top:4px">❓ ${esc(a.question)}</div>` : ''}
-        <div class="prog"><i style="width:${a.students ? Math.round(a.sent / a.students * 100) : 0}%"></i></div>
-        <div class="small muted">ส่งแล้ว ${a.sent}/${a.students} คน · ผ่าน ${a.approved}</div>
-        <div class="row wrap mt"><a class="btn sm sea" href="#/act/${kind}/${a.id}">ตรวจงาน</a><button class="btn sm line" onclick="A.remind('${a.id}',this)">🔔 ทวงผ่าน LINE</button>
-          <button class="btn sm ghost right" onclick="A.actForm('${kind}','${a.id}')">✏️</button><button class="btn sm ghost" onclick="A.actDel('${a.id}','${kind}')">🗑️</button></div></div>`).join('') || empty('ยังไม่มี' + KIND_TH[kind] + '<br>กด “+ เพิ่ม” เพื่อสร้าง')}`);
-    A._acts = list;
-  });
+      ${open.map(a => actTeacherCard(a, kind)).join('') || (done.length ? '' : empty('ยังไม่มี' + KIND_TH[kind] + '<br>กด “' + (isAs ? '+ วันนี้มีเข้าแถว' : '+ เพิ่ม') + '” เพื่อสร้าง'))}
+      ${done.length ? `<div class="sec-title"><h3>✓ เสร็จสิ้นแล้ว (${done.length})</h3></div>${done.map(a => actTeacherCard(a, kind)).join('')}` : ''}`);
+  }
+}
+function actTeacherCard(a, kind) {
+  const exp = !a.closed || ACT_OPEN.has(a.id);
+  const head = `<div class="row acard-head" ${a.closed ? `onclick="A.actExp('${a.id}')"` : ''}>${a.closed ? '<span class="chip ok">✓ เสร็จสิ้น</span>' : ''}<h3 class="grow">${esc(a.title)}</h3>${a.pending ? `<span class="chip warn">รอตรวจ ${a.pending}</span>` : ''}${a.closed ? `<span class="caret">${exp ? '▴' : '▾'}</span>` : `<button class="btn ghost sm icon-btn" onclick="A.actForm('${kind}','${a.id}')" aria-label="แก้ไข">✏️</button><button class="btn ghost sm icon-btn" onclick="A.actDel('${a.id}','${kind}')" aria-label="ลบ">🗑️</button>`}</div>`;
+  if (!exp) return `<div class="card acard closed">${head}<div class="row mt"><span class="small muted grow">ส่งแล้ว ${a.sent}/${a.students} · ผ่าน ${a.approved}</span><button class="btn sm" onclick="A.actClose('${a.id}',false,'${kind}')">↩ เปิดรับส่งอีกครั้ง</button></div></div>`;
+  return `<div class="card acard${a.closed ? ' closed' : ''}">${head}
+    <div class="small muted">${thDate(a.date)} · ${fx(a.points)} คะแนน${a.due ? ' · ส่งภายใน ' + thDate(a.due) : ''}</div>
+    ${a.question ? `<div class="small" style="margin-top:4px">❓ ${esc(a.question)}</div>` : ''}
+    <div class="prog"><i style="width:${a.students ? Math.round(a.sent / a.students * 100) : 0}%"></i></div>
+    <div class="small muted">ส่งแล้ว ${a.sent}/${a.students} คน · ผ่าน ${a.approved}</div>
+    <div class="row wrap mt"><a class="btn sm sea" href="#/act/${kind}/${a.id}">ตรวจงาน</a>
+      ${a.closed ? `<button class="btn sm" onclick="A.actClose('${a.id}',false,'${kind}')">↩ เปิดรับส่งอีกครั้ง</button>`
+        : `<button class="btn sm line" onclick="A.remind('${a.id}',this)">🔔 ทวง</button><button class="btn sm ok" onclick="A.actClose('${a.id}',true,'${kind}')">✓ เสร็จสิ้น</button>`}
+      ${a.closed ? `<button class="btn sm ghost right" onclick="A.actDel('${a.id}','${kind}')" aria-label="ลบ">🗑️</button>` : ''}</div></div>`;
 }
 
 const RV = { kind: 'normal', id: '', tab: 'pending', subs: [], missing: [], activity: null, queue: [], timer: 0 };
@@ -458,28 +475,37 @@ function renderReview() {
   view(h);
 }
 function rvCard(s) {
-  return `<div class="card pcard ${s.status === 'approved' ? 'done-ok' : s.status === 'rejected' ? 'done-bad' : ''}" id="rv_${s.id}">${imgTag(s.fileId)}
+  return `<div class="card pcard ${s.status === 'approved' ? 'done-ok' : s.status === 'rejected' ? 'done-bad' : ''}${s.fileId ? '' : ' noph'}" id="rv_${s.id}">${s.fileId ? imgTag(s.fileId) : ''}
     <div class="bd"><div>${stuLine(s.username)}</div>
       <div class="row" style="margin-top:3px">${statusChip(s.status)}<span class="small muted">${thDate(s.ts).replace(/ \d{4}$/, '')} ${timeOf(s.ts)}</span></div>
       ${RV.id ? '' : `<div class="small" style="color:var(--sea);margin-top:3px">${KIND_IC[RV.kind]} ${esc(s.title)}</div>`}
-      ${s.answer ? `<div class="ans" onclick="this.classList.toggle('open')">${esc(s.answer)}</div>` : ''}</div>
+      ${s.answer ? `<div class="ans${s.fileId ? '' : ' open'}" onclick="this.classList.toggle('open')">${esc(s.answer)}</div>` : ''}</div>
     <div class="acts"><button class="btn bad" onclick="A.rv('${s.id}','rejected')" aria-label="ไม่ผ่าน">✗</button><button class="btn ${s.status === 'approved' ? 'ok' : 'primary'}" onclick="A.rv('${s.id}','approved')">✓ ผ่าน +${fx(s.maxPoints)}</button></div></div>`;
 }
 
 function actStudent(kind) {
   return load('actList', { kind }, list => {
     A._acts = list;
-    view(`<div class="sec-title"><h2>${ic(KIND_ICN[kind], 'hi')}${KIND_TH[kind]}</h2></div>` + (list.map(a => {
-      const m = a.my, st = m ? m.status : 'none';
-      return `<div class="card acard"><div class="row"><h3 class="grow">${esc(a.title)}</h3>${statusChip(st)}</div>
-        <div class="small muted">${thDate(a.date)} · ${fx(a.points)} คะแนน${a.due ? ' · ส่งภายใน ' + thDate(a.due) : ''}</div>
-        ${a.detail ? `<p style="margin:8px 0 0;white-space:pre-wrap">${esc(a.detail)}</p>` : ''}
-        ${a.question ? `<div class="ans" style="margin-top:8px">❓ ${esc(a.question)}</div>` : ''}
-        ${m && m.status === 'approved' ? `<p class="center" style="margin:10px 0 0">🎉 ได้รับ ${fx(m.points)} คะแนน</p>` : ''}
-        ${m && m.note ? `<p class="small" style="color:var(--bad)">ครู: ${esc(m.note)}</p>` : ''}
-        ${!m || m.status !== 'approved' ? `<button class="btn ${m ? '' : 'primary'} block mt" onclick="A.submitForm('${a.id}')">${m ? (m.status === 'rejected' ? '🔁 ส่งใหม่' : '✏️ แก้ไขงานที่ส่ง') : '📤 ส่งงาน'}</button>` : ''}</div>`;
-    }).join('') || empty('ยังไม่มี' + KIND_TH[kind])));
+    const open = list.filter(a => !a.closed), done = list.filter(a => a.closed);
+    view(`<div class="sec-title"><h2>${ic(KIND_ICN[kind], 'hi')}${KIND_TH[kind]}</h2></div>
+      ${kind === 'assembly' ? '<p class="small muted" style="margin:-4px 4px 12px">วันที่มีเข้าแถว สรุปความรู้ที่ได้จากหน้าเสาธงส่งครู ครูอนุมัติแล้วได้คะแนน</p>' : ''}
+      ${open.map(a => actStudentCard(a, kind)).join('') || (done.length ? '' : empty('ยังไม่มี' + KIND_TH[kind]))}
+      ${done.length ? `<div class="sec-title"><h3>✓ เสร็จสิ้นแล้ว (${done.length})</h3></div>${done.map(a => actStudentCard(a, kind)).join('')}` : ''}`);
   });
+}
+function actStudentCard(a, kind) {
+  const m = a.my, st = m ? m.status : 'none', exp = !a.closed || ACT_OPEN.has(a.id);
+  const head = `<div class="row acard-head" ${a.closed ? `onclick="A.actExp('${a.id}')"` : ''}><h3 class="grow">${esc(a.title)}</h3>${statusChip(st)}${a.closed ? `<span class="caret">${exp ? '▴' : '▾'}</span>` : ''}</div>`;
+  if (!exp) return `<div class="card acard closed">${head}</div>`;
+  return `<div class="card acard${a.closed ? ' closed' : ''}">${head}
+    <div class="small muted">${thDate(a.date)} · ${fx(a.points)} คะแนน${a.due ? ' · ส่งภายใน ' + thDate(a.due) : ''}</div>
+    ${a.detail ? `<p style="margin:8px 0 0;white-space:pre-wrap">${esc(a.detail)}</p>` : ''}
+    ${a.question ? `<div class="ans" style="margin-top:8px">❓ ${esc(a.question)}</div>` : ''}
+    ${m && m.answer && a.closed ? `<div class="small muted" style="margin-top:8px">คำตอบของฉัน: ${esc(m.answer)}</div>` : ''}
+    ${m && m.status === 'approved' ? `<p class="center" style="margin:10px 0 0">🎉 ได้รับ ${fx(m.points)} คะแนน</p>` : ''}
+    ${m && m.note ? `<p class="small" style="color:var(--bad)">ครู: ${esc(m.note)}</p>` : ''}
+    ${a.closed ? '<p class="small muted center" style="margin:10px 0 0">ครูปิดรับส่งกิจกรรมนี้แล้ว</p>'
+      : !m || m.status !== 'approved' ? `<button class="btn ${m ? '' : 'primary'} block mt" onclick="A.submitForm('${a.id}')">${m ? (m.status === 'rejected' ? '🔁 ส่งใหม่' : '✏️ แก้ไขงานที่ส่ง') : kind === 'assembly' ? '📝 สรุปความรู้หน้าเสาธง' : '📤 ส่งงาน'}</button>` : ''}</div>`;
 }
 
 /* ============================== คะแนนและเกรด ============================== */
@@ -495,6 +521,7 @@ PAGES.score = () => {
         ${part('saving', 'ออมเงิน', r.saving, W.saving, `ออมครบ ${r.detail.savingCovered}/${r.detail.savingDays} วัน`)}
         ${part('duty', 'ทำเวร', r.duty, W.duty, `สะอาด ${r.detail.dutyClean}/${d.targets.duty} ครั้ง`)}
         ${part('act', 'กิจกรรม', r.act, W.act, `ได้ ${fx(r.detail.actEarned)}/${fx(d.targets.act)} คะแนน`)}
+        ${part('assembly', 'เข้าแถว', r.assembly, W.assembly, `ได้ ${fx(r.detail.assemblyEarned)}/${fx(d.targets.assembly)} คะแนน`)}
         ${part('special', 'กิจกรรมพิเศษ', r.special, W.special, `ได้ ${fx(r.detail.specialEarned)}/${fx(d.targets.special)} คะแนน`)}
       </div>`);
   });
@@ -511,8 +538,8 @@ function renderScore() {
   d.rows.forEach(r => { dist[r.grade] = (dist[r.grade] || 0) + 1; });
   out.innerHTML = `<div class="row wrap mb"><button class="btn sm ok" onclick="A.exportXlsx()">📊 ส่งออก Excel</button><button class="btn sm bad" onclick="A.exportPdf(this)">📄 ส่งออก PDF</button><span class="small muted right">คำนวณเมื่อ ${timeOf(d.at)} น.</span></div>
     <div class="row wrap mb">${d.scale.map(([, g]) => `<span class="chip">${g}: ${dist[g] || 0} คน</span>`).join('')}</div>
-    <div class="tbl-wrap"><table><thead><tr><th>เลขที่</th><th class="l">ชื่อ</th><th>ออม<br>${fx(W.saving)}</th><th>เวร<br>${fx(W.duty)}</th><th>กิจกรรม<br>${fx(W.act)}</th><th>พิเศษ<br>${fx(W.special)}</th><th>รวม<br>${fx(d.wsum)}</th><th>เกรด</th></tr></thead>
-    <tbody>${d.rows.map(r => `<tr><td>${esc(r.no)}</td><td class="l">${esc(r.firstName)}</td><td>${fx(r.saving)}</td><td>${fx(r.duty)}</td><td>${fx(r.act)}</td><td>${fx(r.special)}</td><td><b>${fx(r.total)}</b></td><td><span class="grade ${gradeCls(r.grade)}">${esc(r.grade)}</span></td></tr>`).join('')}</tbody></table></div>`;
+    <div class="tbl-wrap"><table><thead><tr><th>เลขที่</th><th class="l">ชื่อ</th><th>ออม<br>${fx(W.saving)}</th><th>เวร<br>${fx(W.duty)}</th><th>เข้าแถว<br>${fx(W.assembly)}</th><th>กิจกรรม<br>${fx(W.act)}</th><th>พิเศษ<br>${fx(W.special)}</th><th>รวม<br>${fx(d.wsum)}</th><th>เกรด</th></tr></thead>
+    <tbody>${d.rows.map(r => `<tr><td>${esc(r.no)}</td><td class="l">${esc(r.firstName)}</td><td>${fx(r.saving)}</td><td>${fx(r.duty)}</td><td>${fx(r.assembly)}</td><td>${fx(r.act)}</td><td>${fx(r.special)}</td><td><b>${fx(r.total)}</b></td><td><span class="grade ${gradeCls(r.grade)}">${esc(r.grade)}</span></td></tr>`).join('')}</tbody></table></div>`;
 }
 
 /* ============================== นักเรียน & ครู ============================== */
@@ -689,9 +716,10 @@ PAGES.settings = () => {
       </div>
       <div class="card pad"><h3 class="mb">🏆 สัดส่วนคะแนน</h3>
         <div class="grid2"><label>🐷 ออมเงิน<input name="w_saving" type="number" inputmode="decimal" value="${esc(s.w_saving)}"></label><label>🧹 ทำเวร<input name="w_duty" type="number" inputmode="decimal" value="${esc(s.w_duty)}"></label>
-        <label>📌 กิจกรรม<input name="w_act" type="number" inputmode="decimal" value="${esc(s.w_act)}"></label><label>⭐ กิจกรรมพิเศษ<input name="w_special" type="number" inputmode="decimal" value="${esc(s.w_special)}"></label></div>
+        <label>🚩 เข้าแถว<input name="w_assembly" type="number" inputmode="decimal" value="${esc(s.w_assembly)}"></label><label>📌 กิจกรรม<input name="w_act" type="number" inputmode="decimal" value="${esc(s.w_act)}"></label>
+        <label>⭐ กิจกรรมพิเศษ<input name="w_special" type="number" inputmode="decimal" value="${esc(s.w_special)}"></label><div id="wSum" class="wsum"></div></div>
         <div class="grid2"><label>เวรสะอาดกี่ครั้งได้เต็ม<input name="t_duty" type="number" inputmode="numeric" value="${esc(s.t_duty)}"></label><label>กิจกรรมพิเศษกี่คะแนนได้เต็ม <span class="small">(0=รวมทุกกิจกรรม)</span><input name="t_special" type="number" inputmode="numeric" value="${esc(s.t_special)}"></label></div>
-        <p class="small muted" style="margin:0">ออมเงิน = สัดส่วนวันที่ออมครบ · กิจกรรม = คะแนนที่ได้ ÷ คะแนนรวมทุกกิจกรรม</p>
+        <p class="small muted" style="margin:0">ออมเงิน = สัดส่วนวันที่ออมครบ · เข้าแถว/กิจกรรม = คะแนนที่ได้ ÷ คะแนนรวมทุกครั้ง</p>
         <h3 class="mt mb">📊 เกณฑ์ตัดเกรด (ร้อยละขั้นต่ำ)</h3>
         <div class="grid2" style="grid-template-columns:repeat(4,1fr)">${scale.map(([m, g], i) => `<label>เกรด ${esc(g)}<input data-g="${esc(g)}" name="gs${i}" type="number" inputmode="decimal" value="${m}"></label>`).join('')}</div>
       </div>
@@ -709,6 +737,11 @@ PAGES.settings = () => {
       </div>
       <button class="btn primary block big mt" type="submit">💾 บันทึกการตั้งค่า</button>
     </form>`);
+    const f = $('#setForm'), upd = () => {
+      const t = ['w_saving', 'w_duty', 'w_assembly', 'w_act', 'w_special'].reduce((a, k) => a + num(f[k].value), 0);
+      $('#wSum').innerHTML = `รวม <b>${fx(t)}</b>/100 ${t === 100 ? '<span class="chip ok">ครบ 100 ✓</span>' : `<span class="chip warn">${t > 100 ? 'เกิน ' + fx(t - 100) : 'ขาด ' + fx(100 - t)}</span>`}`;
+    };
+    f.addEventListener('input', upd); upd();
   });
 };
 
@@ -842,7 +875,21 @@ const A = {
 
   /* ----- activities ----- */
   actForm(kind, id) {
-    const a = id ? A._acts.find(x => x.id === id) || {} : {};
+    let a = id ? A._acts.find(x => x.id === id) || {} : {};
+    const isAs = kind === 'assembly';
+    if (isAs && !id) a = { date: S.today, title: 'เข้าแถว ' + thDate(S.today, true), question: 'สรุปความรู้ที่ได้จากกิจกรรมหน้าเสาธงวันนี้', points: 1 };
+    if (isAs) {
+      return UI.open(`<div class="sheet-head"><h3>${id ? 'แก้ไข' : 'เปิด'}รายงานการเข้าแถว</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>
+      <form onsubmit="A.actSave(event,'${kind}','${id || ''}')">
+      <label>วันที่เข้าแถว<input name="date" type="date" value="${esc(a.date || S.today)}" required></label>
+      <label>หัวข้อ / เรื่องหน้าเสาธง<input name="title" value="${esc(a.title)}" required></label>
+      <label>สิ่งที่ให้นักเรียนสรุป<input name="question" value="${esc(a.question)}"></label>
+      <input type="hidden" name="detail" value="${esc(a.detail || '')}">
+      <div class="grid2"><label>คะแนน<input name="points" type="number" inputmode="decimal" min="0" step="any" value="${a.points ?? 1}" required></label>
+      <label>ส่งภายใน<input name="due" type="date" value="${esc(a.due || '')}"></label></div>
+      ${id ? '' : '<label class="row" style="color:var(--text)"><input type="checkbox" name="notify"> แจ้งเตือนในกลุ่ม LINE</label>'}
+      <button class="btn primary block big">${id ? 'บันทึก' : 'เปิดให้นักเรียนส่ง'}</button></form>`);
+    }
     UI.open(`<div class="sheet-head"><h3>${id ? 'แก้ไข' : 'เพิ่ม'}${KIND_TH[kind]}</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>
       <form onsubmit="A.actSave(event,'${kind}','${id || ''}')">
       <label>ชื่อกิจกรรม<input name="title" value="${esc(a.title)}" required placeholder="เช่น ร่วมกิจกรรมหน้าเสาธง"></label>
@@ -856,11 +903,22 @@ const A = {
   async actSave(e, kind, id) {
     e.preventDefault(); const f = e.target, b = $('button.primary', f); b.disabled = true;
     try {
-      const d = await api('actSave', { activity: { id: id || undefined, kind, title: f.title.value, detail: f.detail.value, question: f.question.value, points: f.points.value, due: f.due.value, notify: f.notify ? f.notify.checked : false } });
+      const d = await api('actSave', { activity: { id: id || undefined, kind, title: f.title.value, detail: f.detail.value, question: f.question.value, points: f.points.value, due: f.due.value, date: f.date ? f.date.value : undefined, notify: f.notify ? f.notify.checked : false } });
       UI.close(); bust('actList', 'dashboard', 'scoreCompute');
       UI.toast(d.line === 'sent' ? 'สร้างแล้ว และแจ้งเตือน LINE แล้ว ✓' : d.line ? 'สร้างแล้ว แต่ ' + d.line : 'บันทึกแล้ว ✓', d.line && d.line !== 'sent' ? 'err' : 'ok');
       actTeacher(kind);
     } catch (err) { UI.toast(err.message, 'err'); b.disabled = false; }
+  },
+  actExp(id) {
+    ACT_OPEN.has(id) ? ACT_OPEN.delete(id) : ACT_OPEN.add(id);
+    const a = A._acts.find(x => x.id === id); if (!a) return;
+    if (isTeacher()) actTeacherRender(kindOf(a.kind)); else route();
+  },
+  async actClose(id, closed, kind) {
+    const a = A._acts.find(x => x.id === id);
+    if (a) { a.closed = closed; ACT_OPEN.delete(id); actTeacherRender(kind); }
+    try { await api('actClose', { id, closed }); bust('actList', 'dashboard'); UI.toast(closed ? 'เสร็จสิ้นกิจกรรมแล้ว ✓ (ปิดรับส่ง)' : 'เปิดรับส่งอีกครั้งแล้ว ✓', 'ok'); }
+    catch (e) { UI.toast(e.message, 'err'); actTeacher(kind); }
   },
   async actDel(id, kind) {
     if (!UI.confirm('ลบกิจกรรมนี้? (งานที่ส่งแล้วจะไม่นำมาคิดคะแนน)')) return;
@@ -876,15 +934,17 @@ const A = {
   submitForm(id) {
     const a = A._acts.find(x => x.id === id); if (!a) return;
     A._photo = null;
+    const isAs = a.kind === 'assembly';
     UI.open(`<div class="sheet-head"><h3>${esc(a.title)}</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>
       ${a.question ? `<div class="ans mb">❓ ${esc(a.question)}</div>` : ''}
-      <label>คำตอบของฉัน<textarea id="subAns" rows="4" placeholder="พิมพ์คำตอบ...">${esc(a.my ? a.my.answer : '')}</textarea></label>
-      <label class="photo-pick">📷 แนบภาพร่วมกิจกรรม<input type="file" accept="image/*" onchange="A.pickPhoto(this,'subPrev')"></label>
+      <label>${isAs ? 'สรุปความรู้ที่ได้จากหน้าเสาธง' : 'คำตอบของฉัน'}<textarea id="subAns" rows="${isAs ? 6 : 4}" placeholder="${isAs ? 'วันนี้ได้เรียนรู้เรื่อง... / สิ่งที่นำไปใช้ได้คือ...' : 'พิมพ์คำตอบ...'}">${esc(a.my ? a.my.answer : '')}</textarea></label>
+      <label class="photo-pick">📷 ${isAs ? 'แนบภาพ (ถ้ามี)' : 'แนบภาพร่วมกิจกรรม'}<input type="file" accept="image/*" onchange="A.pickPhoto(this,'subPrev')"></label>
       <img id="subPrev" class="preview ${a.my && a.my.fileId ? '' : 'hidden'}" src="${a.my && a.my.fileId ? esc(imgUrl(a.my.fileId)) : ''}" alt="">
       <button class="btn primary block big mt" id="subSend" onclick="A.submit('${a.id}',this)">📤 ส่งงาน</button>`);
   },
   async submit(id, btn) {
-    const ans = $('#subAns').value.trim();
+    const ans = $('#subAns').value.trim(), act = A._acts.find(x => x.id === id);
+    if (act && act.kind === 'assembly' && ans.length < 10) return UI.toast('สรุปความรู้หน้าเสาธงอย่างน้อย 10 ตัวอักษรนะ', 'err');
     if (!ans && !A._photo) return UI.toast('กรุณาตอบคำถามหรือแนบภาพ', 'err');
     btn.disabled = true; btn.textContent = 'กำลังส่ง...';
     try {
@@ -932,10 +992,10 @@ const A = {
       await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
       const d = SC, W = d.weights, st = S.settings;
       const aoa = [['สรุปคะแนนรายวิชาหน้าที่พลเมือง'], [`${st.schoolName || ''} ${st.roomName || ''} ${st.term ? 'ภาคเรียน ' + st.term : ''}`], [],
-        ['เลขที่', 'ชื่อ-นามสกุล', 'ชื่อเล่น', `ออมเงิน (${W.saving})`, `ทำเวร (${W.duty})`, `กิจกรรม (${W.act})`, `กิจกรรมพิเศษ (${W.special})`, `รวม (${d.wsum})`, 'เกรด']];
-      d.rows.forEach(r => aoa.push([num(r.no) || r.no, r.firstName, r.nickname, r.saving, r.duty, r.act, r.special, r.total, r.grade]));
+        ['เลขที่', 'ชื่อ-นามสกุล', 'ชื่อเล่น', `ออมเงิน (${W.saving})`, `ทำเวร (${W.duty})`, `เข้าแถว (${W.assembly})`, `กิจกรรม (${W.act})`, `กิจกรรมพิเศษ (${W.special})`, `รวม (${d.wsum})`, 'เกรด']];
+      d.rows.forEach(r => aoa.push([num(r.no) || r.no, r.firstName, r.nickname, r.saving, r.duty, r.assembly, r.act, r.special, r.total, r.grade]));
       const ws = XLSX.utils.aoa_to_sheet(aoa);
-      ws['!cols'] = [{ wch: 7 }, { wch: 28 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 10 }, { wch: 7 }];
+      ws['!cols'] = [{ wch: 7 }, { wch: 28 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 10 }, { wch: 7 }];
       const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'คะแนน');
       XLSX.writeFile(wb, `คะแนนหน้าที่พลเมือง_${st.roomName || ''}.xlsx`);
     } catch (e) { UI.toast(e.message, 'err'); }
@@ -950,8 +1010,8 @@ const A = {
         <div style="text-align:center;margin-bottom:10px"><img src="assets/logo-512.png" style="width:56px"><div style="font:600 18px Mitr,Sarabun">สรุปคะแนนรายวิชาหน้าที่พลเมือง</div>
         <div>${esc(st.schoolName || '')} ${esc(st.roomName || '')} ${st.term ? 'ภาคเรียน ' + esc(st.term) : ''}</div></div>
         <table style="border-collapse:collapse;width:100%"><thead><tr style="background:#D7F5EA">
-        <th style="${td}">เลขที่</th><th style="${td};text-align:left">ชื่อ-นามสกุล</th><th style="${td}">ออมเงิน<br>(${fx(W.saving)})</th><th style="${td}">ทำเวร<br>(${fx(W.duty)})</th><th style="${td}">กิจกรรม<br>(${fx(W.act)})</th><th style="${td}">พิเศษ<br>(${fx(W.special)})</th><th style="${td}">รวม<br>(${fx(d.wsum)})</th><th style="${td}">เกรด</th></tr></thead>
-        <tbody>${d.rows.map(r => `<tr><td style="${td}">${esc(r.no)}</td><td style="${td};text-align:left">${esc(r.firstName)}</td><td style="${td}">${fx(r.saving)}</td><td style="${td}">${fx(r.duty)}</td><td style="${td}">${fx(r.act)}</td><td style="${td}">${fx(r.special)}</td><td style="${td}"><b>${fx(r.total)}</b></td><td style="${td}"><b>${esc(r.grade)}</b></td></tr>`).join('')}</tbody></table>
+        <th style="${td}">เลขที่</th><th style="${td};text-align:left">ชื่อ-นามสกุล</th><th style="${td}">ออมเงิน<br>(${fx(W.saving)})</th><th style="${td}">ทำเวร<br>(${fx(W.duty)})</th><th style="${td}">เข้าแถว<br>(${fx(W.assembly)})</th><th style="${td}">กิจกรรม<br>(${fx(W.act)})</th><th style="${td}">พิเศษ<br>(${fx(W.special)})</th><th style="${td}">รวม<br>(${fx(d.wsum)})</th><th style="${td}">เกรด</th></tr></thead>
+        <tbody>${d.rows.map(r => `<tr><td style="${td}">${esc(r.no)}</td><td style="${td};text-align:left">${esc(r.firstName)}</td><td style="${td}">${fx(r.saving)}</td><td style="${td}">${fx(r.duty)}</td><td style="${td}">${fx(r.assembly)}</td><td style="${td}">${fx(r.act)}</td><td style="${td}">${fx(r.special)}</td><td style="${td}"><b>${fx(r.total)}</b></td><td style="${td}"><b>${esc(r.grade)}</b></td></tr>`).join('')}</tbody></table>
         <div style="margin-top:28px;display:flex;justify-content:flex-end"><div style="text-align:center">ลงชื่อ ...................................... ครูประจำวิชา<br>(......................................)</div></div>
         <div style="margin-top:16px;font-size:10px;color:#557">พิมพ์จากระบบน้องพลเมืองดี ${thDate(S.today)} · พัฒนาโดย นางสาวตรีทิพพา แก้วหานาม ครู โรงเรียนพิทยาลงกรณ์พิทยาคม</div></div>`;
       await html2pdf().set({ margin: 10, filename: `คะแนนหน้าที่พลเมือง_${st.roomName || ''}.pdf`, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true }, jsPDF: { format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'] } }).from(html).save();
@@ -1033,7 +1093,7 @@ const A = {
   /* ----- settings ----- */
   async saveSettings(e) {
     e.preventDefault(); const f = e.target, s = {};
-    ['schoolName', 'roomName', 'term', 'appUrl', 'w_saving', 'w_duty', 'w_act', 'w_special', 't_duty', 't_special', 'lineTo'].forEach(k => { s[k] = f[k].value.trim(); });
+    ['schoolName', 'roomName', 'term', 'appUrl', 'w_saving', 'w_duty', 'w_assembly', 'w_act', 'w_special', 't_duty', 't_special', 'lineTo'].forEach(k => { s[k] = f[k].value.trim(); });
     if (f.lineToken.value.trim()) s.lineToken = f.lineToken.value.trim();
     s.gradeScale = JSON.stringify([...f.querySelectorAll('[data-g]')].map(i => [num(i.value), i.dataset.g]));
     try { await api('settingsSave', { settings: s }); bust('settingsGet', 'scoreCompute'); SC = null; UI.toast('บันทึกการตั้งค่าแล้ว ✓', 'ok'); await refreshBoot(); }

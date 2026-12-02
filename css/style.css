@@ -332,3 +332,17 @@ body.roster-mode .tabbar { display: none; }
 .dock-t small { font-size: .68rem; opacity: .8; }
 .dock-t.over { transform: translateY(-6px) scale(1.08); box-shadow: 0 6px 0 var(--line); outline: 3px solid var(--teal); }
 .dock-t[data-day="0"] { background: #FEF3C7; }
+
+/* ---------- กิจกรรมเสร็จสิ้น (หุบ) ---------- */
+.acard-head h3 { min-width: 0; }
+.acard.closed { background: color-mix(in srgb, var(--bg2) 55%, var(--card)); box-shadow: 0 2px 0 var(--line); }
+.acard.closed .acard-head { cursor: pointer; }
+.acard.closed h3 { font-size: .98rem; color: var(--muted); }
+.acard .caret { color: var(--muted); font-size: .9rem; padding: 0 2px; }
+.pcard.noph .bd { padding-top: 12px; }
+.tiles > .tile:last-child:nth-child(odd) { grid-column: 1 / -1; min-height: 84px; }
+.wsum { grid-column: 1 / -1; font-size: .9rem; color: var(--muted); display: flex; align-items: center; gap: 8px; margin: -2px 0 10px; }
+.tabbar a { font-size: .68rem; }
+.tabbar a i { width: 32px; }
+@media (max-width: 360px) { .tabbar a { font-size: .62rem; } .tabbar a i .ico { width: 24px; height: 24px; } }
+.icon-btn { min-height: 32px; padding: 2px 6px; font-size: .95rem; }
