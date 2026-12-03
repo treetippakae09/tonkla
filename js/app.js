@@ -211,6 +211,8 @@ PAGES.home = () => load('dashboard', {}, d => {
       ${tile('#/act/assembly', 'assembly', 'รายงานการเข้าแถว', d.pendingAssembly ? 'รอตรวจ ' + d.pendingAssembly + ' รายการ' : 'เปิดรายงานวันนี้', d.pendingAssembly || 0)}
       ${tile('#/ledger', 'ledger', 'รายรับ-รายจ่าย', 'เงินห้อง')}
       ${tile('#/score', 'score', 'คะแนนและเกรด', 'ตัดเกรด · ส่งออก')}
+      ${tile('#/help', 'help', 'นักเรียนต้องการครู', d.helpNew ? 'รอครูติดต่อ ' + d.helpNew + ' คน' : 'ไม่มีรายการใหม่', d.helpNew || 0, !!d.helpNew)}
+      ${tile('#/notes', 'note', 'โน้ตครู', d.notesOpen ? 'กำลังเก็บ ' + d.notesOpen + ' เรื่อง' : 'จดเรื่องที่ต้องเก็บ')}
       ${tile('#/students', 'students', 'นักเรียน', d.students + ' คน')}
       ${isAdmin() ? tile('#/settings', 'settings', 'ตั้งค่าระบบ', 'คะแนน · LINE OA') : tile('#/me', 'user', 'บัญชีของฉัน', 'เปลี่ยนรหัสผ่าน')}
     </div>`;
@@ -220,7 +222,9 @@ PAGES.home = () => load('dashboard', {}, d => {
       <a class="card stat" href="#/saving" style="text-decoration:none;color:inherit"><div class="l">${ic('saving', 'in')} เงินออมของฉัน</div><div class="v">${baht(d.savingCash)}</div><div class="small ${bal < 0 ? '' : 'muted'}" style="${bal < 0 ? 'color:var(--bad)' : ''}">${bal > 0 ? 'ออมล่วงหน้า ' + baht(bal) : bal < 0 ? 'ค้างออม ' + baht(-bal) : 'ออมครบทุกวัน 🎉'}</div></a>
       <a class="card stat" href="#/duty" style="text-decoration:none;color:inherit"><div class="l">${ic('duty', 'in')} เวรวันนี้</div><div class="v" style="font-size:1.15rem;margin:4px 0">${d.dutyToday ? 'มีเวร' : 'ไม่มีเวร'}</div>${d.dutyToday || d.dutyStatus !== 'none' ? statusChip(d.dutyStatus) : ''}</a>
     </div>
+    <a class="card help-cta mt" href="#/help">${icBadge('help')}<div class="grow"><b class="h">ต้องการครู</b><div class="small muted">วันนี้ใจเป็นยังไง? อยากปรึกษาครูกดตรงนี้ได้เลย</div></div><span class="moodrow">☀️🌤️⛅🌥️🌧️</span></a>
     <div class="tiles">
+      ${d.notesOpen ? tile('#/notes', 'note', 'ประกาศจากครู', d.notesTodo ? 'ยังไม่ส่ง ' + d.notesTodo + ' เรื่อง' : 'มี ' + d.notesOpen + ' ประกาศ', d.notesTodo || 0) : ''}
       ${tile('#/act/assembly', 'assembly', 'รายงานการเข้าแถว', d.todoAssembly ? 'ยังไม่สรุป ' + d.todoAssembly + ' วัน' : 'ส่งครบแล้ว ✓', d.todoAssembly || 0)}
       ${tile('#/act/normal', 'act', 'กิจกรรม', d.todoAct ? 'ค้างส่ง ' + d.todoAct + ' งาน' : 'ส่งครบแล้ว ✓', d.todoAct)}
       ${tile('#/act/special', 'special', 'กิจกรรมพิเศษ', d.todoSpecial ? 'ยังไม่ส่ง ' + d.todoSpecial + ' งาน' : 'ส่งครบแล้ว ✓', d.todoSpecial)}
@@ -747,6 +751,10 @@ PAGES.settings = () => {
         <button type="button" class="btn sm sea" onclick="A.lineMenu(this)">ส่งการ์ดเมนู</button></div>
         <p class="small muted" style="margin:10px 0 0">💡 พิมพ์ <b>พด</b> ในแชท LINE (กลุ่มหรือแชทส่วนตัวกับ OA) บอทจะตอบการ์ดเมนูให้อัตโนมัติ</p>
       </div>
+      <div class="card pad"><h3 class="mb">🙋 แจ้งเตือนครู “ต้องการครู” (ส่วนตัว)</h3>
+        <p class="small" style="margin:0 0 10px">เพื่อความเป็นส่วนตัวของนักเรียน ระบบ<b>ไม่ส่งเข้ากลุ่มห้อง</b> แต่ส่งเข้าแชทส่วนตัวของครูที่ลงทะเบียน</p>
+        <div id="taBox" class="small muted">กำลังโหลด…</div>
+      </div>
       <button class="btn primary block big mt" type="submit">💾 บันทึกการตั้งค่า</button>
     </form>`);
     const f = $('#setForm'), upd = () => {
@@ -754,8 +762,116 @@ PAGES.settings = () => {
       $('#wSum').innerHTML = `รวม <b>${fx(t)}</b>/100 ${t === 100 ? '<span class="chip ok">ครบ 100 ✓</span>' : `<span class="chip warn">${t > 100 ? 'เกิน ' + fx(t - 100) : 'ขาด ' + fx(100 - t)}</span>`}`;
     };
     f.addEventListener('input', upd); upd();
+    taLoad();
   });
 };
+async function taLoad() {
+  try {
+    const t = await api('teacherAlertInfo'), el = $('#taBox'); if (!el) return;
+    el.innerHTML = `<ol style="margin:0 0 10px;padding-left:20px;color:var(--text)"><li>ครูแอดเพื่อน LINE OA น้องพลเมืองดี</li><li>พิมพ์ในแชทส่วนตัวกับ OA ว่า <b style="font-size:1.05rem;color:var(--sea)">ลงทะเบียนครู ${esc(t.code)}</b></li><li>OA ตอบว่า “ลงทะเบียนเรียบร้อย” = ใช้ได้</li></ol>
+      <div class="row wrap">${t.count ? `<span class="chip ok">ครูที่รับแจ้งเตือน ${t.count} คน</span>` : '<span class="chip warn">ยังไม่มีครูลงทะเบียน</span>'}<button type="button" class="btn ghost sm right" onclick="A.taReset()">ล้าง/เปลี่ยนรหัส</button></div>`;
+  } catch (e) {}
+}
+
+/* ============================== โน้ตครู (เก็บเอกสาร / เก็บค่า) ============================== */
+const NT = { list: [], open: new Set(), tick: null };
+PAGES.notes = (id) => {
+  if (isTeacher()) return id ? noteTickPage(id) : notesTeacher();
+  return notesStudent();
+};
+function notesTeacher() { return load('notesList', {}, list => { NT.list = list; renderNotesTeacher(); }); }
+function renderNotesTeacher() {
+  const open = NT.list.filter(n => !n.closed), done = NT.list.filter(n => n.closed);
+  view(`<div class="sec-title"><h2>${ic('note', 'hi')}โน้ตครู</h2><button class="btn primary sm" onclick="A.noteForm()">+ โน้ตใหม่</button></div>
+    <p class="small muted" style="margin:-4px 4px 12px">จดเรื่องที่ต้องเก็บ เช่น เอกสาร ใบขออนุญาต ค่าทัศนศึกษา · ประกาศ/ทวงในกลุ่ม LINE ได้ · เปิดติ๊กชื่อนักเรียนได้</p>
+    ${open.map(noteCard).join('') || (done.length ? '' : empty('ยังไม่มีโน้ต<br>กด “+ โน้ตใหม่” เพื่อเริ่ม'))}
+    ${done.length ? `<div class="sec-title"><h3>✓ เสร็จสิ้นแล้ว (${done.length})</h3></div>${done.map(noteCard).join('')}` : ''}`);
+}
+function noteCard(n) {
+  const exp = !n.closed || NT.open.has(n.id);
+  const head = `<div class="row acard-head" ${n.closed ? `onclick="A.noteExp('${n.id}')"` : ''}>${n.closed ? '<span class="chip ok">✓ เสร็จสิ้น</span>' : ''}<h3 class="grow">${esc(n.title)}</h3>
+    ${n.tick ? `<span class="chip ${n.done >= n.students ? 'ok' : 'info'}">${n.done}/${n.students}</span>` : ''}${n.closed ? `<span class="caret">${exp ? '▴' : '▾'}</span>` : `<button class="btn ghost sm icon-btn" onclick="A.noteForm('${n.id}')" aria-label="แก้ไข">✏️</button><button class="btn ghost sm icon-btn" onclick="A.noteDel('${n.id}')" aria-label="ลบ">🗑️</button>`}</div>`;
+  if (!exp) return `<div class="card acard closed">${head}<div class="row mt"><span class="grow"></span><button class="btn sm" onclick="A.noteClose('${n.id}',false)">↩ เปิดอีกครั้ง</button></div></div>`;
+  return `<div class="card acard${n.closed ? ' closed' : ''}">${head}
+    ${n.detail ? `<p style="margin:6px 0 0;white-space:pre-wrap">${esc(n.detail)}</p>` : ''}
+    ${n.tick ? `<div class="prog"><i style="width:${n.students ? Math.round(n.done / n.students * 100) : 0}%"></i></div><div class="small muted">ติ๊กแล้ว ${n.done}/${n.students} คน${n.fieldLabel ? ' · เก็บข้อมูล: ' + esc(n.fieldLabel) : ''}</div>` : '<div class="small muted" style="margin-top:4px">โน้ตแบบไม่ติ๊กชื่อ</div>'}
+    <div class="small muted" style="margin-top:4px">📣 ${esc(n.notifyMsg || '-')}<br>🔔 ${esc(n.remindMsg || '-')}</div>
+    <div class="row wrap mt">${n.tick ? `<a class="btn sm sea" href="#/notes/${n.id}">☑ ติ๊กชื่อ</a>` : ''}
+      ${n.closed ? `<button class="btn sm" onclick="A.noteClose('${n.id}',false)">↩ เปิดอีกครั้ง</button>`
+        : `<button class="btn sm line" onclick="A.noteNotify('${n.id}',this)">📣 ประกาศ</button><button class="btn sm warn" onclick="A.noteRemind('${n.id}',this)">🔔 ทวง</button><button class="btn sm ok" onclick="A.noteClose('${n.id}',true)">✓ เสร็จสิ้น</button>`}</div></div>`;
+}
+async function noteTickPage(id) {
+  const nav = S.nav; skeleton();
+  try {
+    const d = await api('noteTicks', { id });
+    if (nav !== S.nav) return;
+    NT.tick = { note: d.note, rows: d.rows.map(r => Object.assign({}, r)), dirty: false };
+    renderNoteTick();
+  } catch (e) { view(`<div class="card pad">⚠️ ${esc(e.message)}</div>`); }
+}
+function renderNoteTick() {
+  const t = NT.tick, n = t.note, f = n.fieldLabel;
+  view(`<div class="sec-title"><a class="btn ghost sm" href="#/notes">‹ กลับ</a><h2>${esc(n.title)}</h2></div>
+    <div class="row mb"><span class="small muted grow">แตะชื่อเพื่อติ๊กว่า “ส่งแล้ว”${f ? ` · ช่องขวา: ${esc(f)}` : ''}</span><button class="btn sm" onclick="A.ntAll(true)">✓ ทุกคน</button><button class="btn sm" onclick="A.ntAll(false)">ล้าง</button></div>
+    <div class="list" id="ntList">${t.rows.map(ntRow).join('') || empty('ยังไม่มีรายชื่อนักเรียน')}</div>
+    <div class="sticky-foot"><div class="sum" id="ntSum"></div><button class="btn primary" onclick="A.ntSave(this)">💾 บันทึก</button></div>`);
+  ntSum();
+}
+function ntRow(r, i) {
+  const s = stu(r.username), f = NT.tick.note.fieldLabel;
+  return `<div class="srow${r.done ? ' on' : ''}" id="nt${i}"><button class="chk" onclick="A.ntToggle(${i})" aria-label="ติ๊ก">✓</button>
+    <div class="who" onclick="A.ntToggle(${i})"><div class="t"><b>${esc(s.no)}</b> ${esc(s.firstName)} <span class="muted small">${esc(s.nickname)}</span></div><div class="s">${r.done ? 'ส่งแล้ว' : 'ยังไม่ส่ง'}</div></div>
+    ${f ? `<input class="extra" style="width:110px;text-align:left" placeholder="${esc(f)}" value="${esc(r.value)}" oninput="A.ntVal(${i},this.value)">` : ''}</div>`;
+}
+function ntSum() { const t = NT.tick, d = t.rows.filter(r => r.done).length, el = $('#ntSum'); if (el) el.innerHTML = `${t.dirty ? '<b style="font-size:1rem;color:var(--warn)">ยังไม่ได้บันทึก</b>' : 'บันทึกแล้ว ✓'}<br>ติ๊กแล้ว ${d}/${t.rows.length} คน`; }
+function notesStudent() {
+  return load('notesList', {}, list => {
+    const open = list.filter(n => !n.closed);
+    view(`<div class="sec-title"><h2>${ic('note', 'hi')}ประกาศจากครู</h2></div>
+      ${open.map(n => `<div class="card acard"><div class="row"><h3 class="grow">${esc(n.title)}</h3>${n.tick ? (n.myDone ? '<span class="chip ok">ส่งแล้ว ✓</span>' : '<span class="chip warn">ยังไม่ส่ง</span>') : ''}</div>
+        ${n.notifyMsg ? `<div class="ans" style="margin-top:6px">📣 ${esc(n.notifyMsg)}</div>` : ''}
+        ${n.detail ? `<p style="margin:8px 0 0;white-space:pre-wrap">${esc(n.detail)}</p>` : ''}
+        ${n.myValue ? `<div class="small muted" style="margin-top:6px">${esc(n.fieldLabel || 'ข้อมูล')}: ${esc(n.myValue)}</div>` : ''}</div>`).join('') || empty('ตอนนี้ยังไม่มีประกาศ')}`);
+  });
+}
+
+/* ============================== ต้องการครู + สภาพอากาศใจ ============================== */
+const MOOD_LIST = [['sunny', '☀️', 'แจ่มใส'], ['fair', '🌤️', 'สดใส'], ['cloudy', '⛅', 'เฉย ๆ'], ['gloomy', '🌥️', 'หม่น ๆ'], ['rain', '🌧️', 'มืดมน'], ['storm', '⛈️', 'พายุเข้า']];
+const moodOf = k => MOOD_LIST.find(m => m[0] === k) || ['', '❔', '-'];
+const HP = { mood: '', want: true, filter: 'new', list: [] };
+PAGES.help = () => isTeacher() ? helpTeacher() : helpStudent();
+function helpStudent() {
+  HP.mood = ''; HP.want = true;
+  return load('helpMine', {}, mine => {
+    view(`<div class="sec-title"><h2>${ic('help', 'hi')}ต้องการครู</h2></div>
+      <div class="card pad">
+        <h3>วันนี้ใจเธอเป็นสภาพอากาศแบบไหน?</h3>
+        <div class="moods" id="moods">${MOOD_LIST.map(m => `<button type="button" class="mood${HP.mood === m[0] ? ' on' : ''}" data-m="${m[0]}" onclick="A.hpMood('${m[0]}')"><span>${m[1]}</span><small>${m[2]}</small></button>`).join('')}</div>
+        <label>อยากเล่าหรือปรึกษาเรื่องอะไร (ไม่บังคับ)<textarea id="hpMsg" rows="4" maxlength="500" placeholder="พิมพ์สั้น ๆ ได้เลย ครูจะติดต่อไปคุยเอง"></textarea></label>
+        <label class="row" style="color:var(--text);margin:0 0 12px"><input type="checkbox" id="hpWant" checked> 🙋 อยากให้ครูมาคุยด้วย</label>
+        <button class="btn primary block big" onclick="A.hpSend(this)">ส่งถึงครู</button>
+        <p class="small muted center" style="margin:10px 0 0">ข้อความนี้ครูเห็นคนเดียว ไม่ได้ส่งเข้ากลุ่มห้อง 🔒</p>
+      </div>
+      ${mine.length ? `<div class="sec-title"><h3>ที่เคยส่ง</h3></div><div class="list">${mine.map(h => `<div class="li"><span class="no" style="font-size:1.2rem">${moodOf(h.mood)[1]}</span><div class="grow"><div class="t">${moodOf(h.mood)[2]}${h.want ? ' · อยากคุยกับครู' : ''}</div><div class="s">${thDate(h.ts)} ${timeOf(h.ts)} น.${h.message ? ' · ' + esc(h.message.slice(0, 40)) : ''}</div></div>${h.status === 'done' ? '<span class="chip ok">ครูคุยแล้ว</span>' : h.status === 'seen' ? '<span class="chip info">ครูรับทราบ</span>' : '<span class="chip warn">ส่งแล้ว</span>'}</div>`).join('')}</div>` : ''}`);
+  });
+}
+function helpTeacher() {
+  return load('helpList', {}, list => { HP.list = list; renderHelpTeacher(); });
+}
+function renderHelpTeacher() {
+  const rows = HP.filter === 'new' ? HP.list.filter(h => h.status === 'new') : HP.list;
+  const newN = HP.list.filter(h => h.status === 'new').length;
+  view(`<div class="sec-title"><h2>${ic('help', 'hi')}นักเรียนต้องการครู</h2></div>
+    ${seg([['new', `รอครูติดต่อ ${newN}`], ['all', 'ทั้งหมด']], HP.filter, 'A.hpFilter')}
+    ${rows.map(h => { const m = moodOf(h.mood), bad = ['gloomy', 'rain', 'storm'].includes(h.mood);
+      return `<div class="card acard help-card${bad ? ' bad' : ''}"><div class="row"><span class="mood-big">${m[1]}</span><div class="grow">${stuLine(h.username)}<div class="small muted">${m[2]} · ${thDate(h.ts)} ${timeOf(h.ts)} น.</div></div>
+        ${h.want ? '<span class="chip bad">🙋 อยากคุย</span>' : ''}</div>
+        ${h.message ? `<div class="ans" style="margin-top:8px;-webkit-line-clamp:unset">${esc(h.message)}</div>` : ''}
+        ${h.note ? `<div class="small muted" style="margin-top:6px">บันทึกครู: ${esc(h.note)}</div>` : ''}
+        <div class="row wrap mt">${h.status === 'new' ? `<button class="btn sm" onclick="A.hpSet('${h.id}','seen')">👀 รับทราบ</button>` : ''}
+          ${h.status !== 'done' ? `<button class="btn sm ok" onclick="A.hpSet('${h.id}','done')">✓ คุยแล้ว</button>` : '<span class="chip ok">✓ คุยแล้ว</span>'}
+          <button class="btn sm ghost right" onclick="A.hpNote('${h.id}')">📝 บันทึก</button></div></div>`; }).join('') || empty(HP.filter === 'new' ? 'ไม่มีนักเรียนรอครูติดต่อ 💚' : 'ยังไม่มีข้อมูล')}`);
+}
 
 /* ============================== บัญชี / เมนู ============================== */
 PAGES.me = () => {
@@ -765,6 +881,7 @@ PAGES.me = () => {
     <div class="grow"><h3>${esc(u.firstName)}</h3><div class="small muted">${esc(u.username)} · ${ROLE_TH[u.role]}${u.classRole ? ' · ' + CLASSROLE_TH[u.classRole] : ''}</div></div></div>
     <div class="sec-title"><h3>เมนู</h3></div>
     <div class="list">
+      ${isTeacher() ? link('#/notes', 'note', 'โน้ตครู') + link('#/help', 'help', 'นักเรียนต้องการครู') : link('#/help', 'help', 'ต้องการครู') + link('#/notes', 'note', 'ประกาศจากครู')}
       ${link('#/act/special', 'special', 'กิจกรรมพิเศษ')}
       ${link('#/score', 'score', isTeacher() ? 'คะแนนและเกรด' : 'คะแนนของฉัน')}
       ${isTeacher() ? link('#/ledger', 'ledger', 'รายรับ-รายจ่าย') + link('#/students', 'students', 'นักเรียนและครู') : ''}
@@ -1036,6 +1153,97 @@ const A = {
       await html2pdf().set({ margin: 10, filename: `คะแนนหน้าที่พลเมือง_${st.roomName || ''}.pdf`, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true }, jsPDF: { format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'] } }).from(html).save();
     } catch (e) { UI.toast(e.message, 'err'); }
     btn.disabled = false;
+  },
+
+  /* ----- notes ----- */
+  noteExp(id) { NT.open.has(id) ? NT.open.delete(id) : NT.open.add(id); renderNotesTeacher(); },
+  noteForm(id) {
+    const n = id ? NT.list.find(x => x.id === id) || {} : { tick: true };
+    UI.open(`<div class="sheet-head"><h3>${id ? 'แก้ไขโน้ต' : 'โน้ตใหม่'}</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>
+      <form onsubmit="A.noteSave(event,'${id || ''}')">
+      <label>หัวข้อ (ต้องเก็บอะไร)<input name="title" value="${esc(n.title)}" required placeholder="เช่น ใบขออนุญาตผู้ปกครอง / ค่าทัศนศึกษา 150 บาท" oninput="A.noteAuto(this.form)"></label>
+      <label>รายละเอียด<textarea name="detail" rows="2" placeholder="เช่น ส่งภายในวันศุกร์ที่ 5 ธ.ค. ที่ครูประจำชั้น">${esc(n.detail)}</textarea></label>
+      <label>📣 ข้อความประกาศ (การ์ดกิจกรรมใน LINE)<input name="notifyMsg" value="${esc(n.notifyMsg)}" placeholder="เช่น ครูขอใบขออนุญาตผู้ปกครองนะ"></label>
+      <label>🔔 ข้อความทวง (ทวงเรื่องอะไร)<input name="remindMsg" value="${esc(n.remindMsg)}" placeholder="เช่น อย่าลืมส่งใบขออนุญาตผู้ปกครองนะ"></label>
+      <label class="row" style="color:var(--text)"><input type="checkbox" name="tick" ${n.tick ? 'checked' : ''} onchange="this.form.querySelector('.tick-only').classList.toggle('hidden',!this.checked)"> ☑ ติ๊กชื่อนักเรียนว่าใครส่งแล้ว</label>
+      <div class="tick-only${n.tick ? '' : ' hidden'}"><label>เก็บข้อมูลเพิ่มต่อคน (ไม่บังคับ)<input name="fieldLabel" value="${esc(n.fieldLabel)}" placeholder="เช่น จำนวนเงิน / เลขที่ใบเสร็จ — เว้นว่าง = ติ๊กอย่างเดียว"></label></div>
+      ${id ? '' : '<label class="row" style="color:var(--text)"><input type="checkbox" name="notify" checked> 📣 ประกาศในกลุ่ม LINE ทันที</label>'}
+      <button class="btn primary block big">${id ? 'บันทึก' : 'สร้างโน้ต'}</button></form>`);
+  },
+  noteAuto(f) {
+    const t = f.title.value.trim();
+    if (!f.notifyMsg.dataset.touched) f.notifyMsg.placeholder = t ? 'ครูขอ' + t + 'นะ' : '';
+    if (!f.remindMsg.dataset.touched) f.remindMsg.placeholder = t ? 'อย่าลืมส่ง' + t + 'นะ' : '';
+  },
+  async noteSave(e, id) {
+    e.preventDefault(); const f = e.target, b = $('button.primary', f); b.disabled = true;
+    const t = f.title.value.trim();
+    const note = { id: id || undefined, title: t, detail: f.detail.value, notifyMsg: f.notifyMsg.value.trim() || 'ครูขอ' + t + 'นะ', remindMsg: f.remindMsg.value.trim() || 'อย่าลืมส่ง' + t + 'นะ',
+      tick: f.tick.checked, fieldLabel: f.fieldLabel.value.trim(), notify: f.notify ? f.notify.checked : false };
+    try {
+      const d = await api('noteSave', { note });
+      UI.close(); bust('notesList', 'dashboard');
+      UI.toast(d.line === 'sent' ? 'สร้างโน้ตและประกาศใน LINE แล้ว ✓' : d.line ? 'บันทึกแล้ว แต่ ' + d.line : 'บันทึกแล้ว ✓', d.line && d.line !== 'sent' ? 'err' : 'ok');
+      notesTeacher();
+    } catch (err) { UI.toast(err.message, 'err'); b.disabled = false; }
+  },
+  async noteClose(id, closed) {
+    const n = NT.list.find(x => x.id === id); if (n) { n.closed = closed; NT.open.delete(id); renderNotesTeacher(); }
+    try { await api('noteClose', { id, closed }); bust('notesList', 'dashboard'); UI.toast(closed ? 'เสร็จสิ้นแล้ว ✓' : 'เปิดอีกครั้งแล้ว ✓', 'ok'); } catch (e) { UI.toast(e.message, 'err'); notesTeacher(); }
+  },
+  async noteDel(id) {
+    if (!UI.confirm('ลบโน้ตนี้?')) return;
+    try { await api('noteDelete', { id }); bust('notesList', 'dashboard'); notesTeacher(); } catch (e) { UI.toast(e.message, 'err'); }
+  },
+  async noteNotify(id, btn) {
+    if (!UI.confirm('ส่งการ์ดประกาศโน้ตนี้เข้ากลุ่ม LINE?')) return;
+    btn.disabled = true;
+    try { await api('noteNotify', { id }); UI.toast('ประกาศในกลุ่มแล้ว 📣', 'ok'); } catch (e) { UI.toast(e.message, 'err'); }
+    btn.disabled = false;
+  },
+  async noteRemind(id, btn) {
+    const n = NT.list.find(x => x.id === id);
+    if (!UI.confirm(`ส่งการ์ดทวง “${n ? n.remindMsg : ''}”${n && n.tick ? ' พร้อมรายชื่อคนที่ยังไม่ถูกติ๊ก' : ''} เข้ากลุ่ม LINE?`)) return;
+    btn.disabled = true;
+    try { const d = await api('noteRemind', { id }); UI.toast(d.count ? `ส่งการ์ดทวงแล้ว (${d.count} คน) 🔔` : 'ส่งการ์ดทวงแล้ว 🔔', 'ok'); } catch (e) { UI.toast(e.message, 'err'); }
+    btn.disabled = false;
+  },
+  ntToggle(i) { const r = NT.tick.rows[i]; r.done = !r.done; NT.tick.dirty = true; $('#nt' + i).outerHTML = ntRow(r, i); ntSum(); },
+  ntVal(i, v) { const r = NT.tick.rows[i]; r.value = v; if (v && !r.done) { r.done = true; $('#nt' + i).classList.add('on'); $('#nt' + i + ' .s').textContent = 'ส่งแล้ว'; } NT.tick.dirty = true; ntSum(); },
+  ntAll(on) { NT.tick.rows.forEach(r => { r.done = on; }); NT.tick.dirty = true; $('#ntList').innerHTML = NT.tick.rows.map(ntRow).join(''); ntSum(); },
+  async ntSave(btn) {
+    btn.disabled = true;
+    try {
+      const d = await api('noteTickSave', { id: NT.tick.note.id, items: NT.tick.rows.map(r => ({ username: r.username, done: r.done, value: r.value })) });
+      NT.tick.dirty = false; ntSum(); bust('notesList', 'dashboard'); UI.toast(`บันทึกแล้ว ✓ (${d.saved} รายการ)`, 'ok');
+    } catch (e) { UI.toast(e.message, 'err'); }
+    btn.disabled = false;
+  },
+
+  /* ----- help ----- */
+  hpMood(m) { HP.mood = m; document.querySelectorAll('#moods .mood').forEach(b => b.classList.toggle('on', b.dataset.m === m)); },
+  async hpSend(btn) {
+    if (!HP.mood) return UI.toast('เลือกสภาพอากาศของใจวันนี้ก่อนนะ', 'err');
+    btn.disabled = true;
+    try {
+      const d = await api('helpSend', { mood: HP.mood, message: $('#hpMsg').value, want: $('#hpWant').checked });
+      bust('helpMine'); UI.toast(d.status === 'new' ? 'ส่งถึงครูแล้ว ครูจะติดต่อไปนะ 💚' : 'บันทึกแล้ว ขอให้เป็นวันที่ดีนะ ☀️', 'ok'); helpStudent();
+    } catch (e) { UI.toast(e.message, 'err'); btn.disabled = false; }
+  },
+  hpFilter(f) { HP.filter = f; renderHelpTeacher(); },
+  async hpSet(id, status) {
+    const h = HP.list.find(x => x.id === id); if (h) { h.status = status; renderHelpTeacher(); }
+    try { await api('helpUpdate', { id, status }); bust('helpList', 'dashboard'); } catch (e) { UI.toast(e.message, 'err'); helpTeacher(); }
+  },
+  async hpNote(id) {
+    const h = HP.list.find(x => x.id === id); const note = window.prompt('บันทึกการพูดคุย (ครูเห็นเท่านั้น)', h ? h.note : '');
+    if (note === null) return;
+    if (h) { h.note = note; renderHelpTeacher(); }
+    try { await api('helpUpdate', { id, note }); bust('helpList'); } catch (e) { UI.toast(e.message, 'err'); }
+  },
+  async taReset() {
+    if (!UI.confirm('ล้างครูที่ลงทะเบียนทั้งหมด และสร้างรหัสใหม่?')) return;
+    try { await api('teacherAlertReset'); taLoad(); } catch (e) { UI.toast(e.message, 'err'); }
   },
 
   /* ----- roster ----- */

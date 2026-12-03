@@ -36,7 +36,7 @@
   /* ---------- อื่น ๆ ---------- */
   const mem = {};
   window.CacheService = { getScriptCache: () => ({ get: k => mem[k] || null, put: (k, v) => { mem[k] = v; }, remove: k => { delete mem[k]; } }) };
-  window.PropertiesService = { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; save(PKEY, props); } }) };
+  window.PropertiesService = { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; save(PKEY, props); }, deleteProperty: k => { delete props[k]; save(PKEY, props); } }) };
   window.LockService = { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) };
   window.Utilities = {
     DigestAlgorithm: { SHA_256: 1 }, Charset: { UTF_8: 1 },
