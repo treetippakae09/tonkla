@@ -92,10 +92,12 @@ function bust(...prefixes) { for (const k of [...S.cache.keys()]) if (prefixes.s
 /* ============================== UI helpers ============================== */
 const UI = {
   toast(msg, type = '') {
+    const wait = String(msg).includes('⏳'); // โควตา LINE หมด แต่เก็บการ์ดไว้แล้ว → ไม่ใช่ error
+    if (wait) { type = 'wait'; msg = String(msg).replace(' แต่ LINE: ', ' · ').replace(/^LINE: /, ''); }
     const t = document.createElement('div');
     t.className = 'toast ' + type; t.textContent = msg;
     $('#toasts').appendChild(t);
-    setTimeout(() => t.remove(), type === 'err' ? 4500 : 2600);
+    setTimeout(() => t.remove(), wait ? 9000 : type === 'err' ? 4500 : 2600);
   },
   open(html) { $('#sheetBody').innerHTML = html; $('#sheet').classList.remove('hidden'); },
   close() { $('#sheet').classList.add('hidden'); $('#sheetBody').innerHTML = ''; },
@@ -204,6 +206,8 @@ PAGES.home = () => load('dashboard', {}, d => {
   let h = `<div class="card hello"><img src="assets/logo-512.png" alt=""><div><h2>สวัสดี ${esc(hi)} 👋</h2><p>${thDate(d.today, true)}</p><p class="small">${esc(ROLE_TH[u.role])}${u.classRole ? ' · ' + CLASSROLE_TH[u.classRole] : ''}</p></div></div>`;
   if (d.role === 'teacher') {
     h += `<div class="tiles">
+      ${tile('#/help', 'help', 'ให้คำปรึกษานักเรียน', d.helpNew ? 'รอครูติดต่อ ' + d.helpNew + ' คน' : 'ไม่มีรายการใหม่', d.helpNew || 0, !!d.helpNew)}
+      ${tile('#/notes', 'note', 'โน้ตครู', d.notesOpen ? 'กำลังเก็บ ' + d.notesOpen + ' เรื่อง' : 'จดเรื่องที่ต้องเก็บ')}
       ${tile('#/saving', 'saving', 'ออมเงินวันนี้', d.savedToday ? 'บันทึกแล้ว ✓' : 'ยังไม่บันทึก', 0, !d.savedToday)}
       ${tile('#/duty', 'duty', 'ตรวจเวร', `ส่งวันนี้ ${d.dutyToday} คน`, d.dutyPending)}
       ${tile('#/review/normal', 'act', 'อนุมัติกิจกรรม', 'รอตรวจ ' + d.pendingAct + ' รายการ', d.pendingAct)}
@@ -211,8 +215,6 @@ PAGES.home = () => load('dashboard', {}, d => {
       ${tile('#/act/assembly', 'assembly', 'รายงานการเข้าแถว', d.pendingAssembly ? 'รอตรวจ ' + d.pendingAssembly + ' รายการ' : 'เปิดรายงานวันนี้', d.pendingAssembly || 0)}
       ${tile('#/ledger', 'ledger', 'รายรับ-รายจ่าย', 'เงินห้อง')}
       ${tile('#/score', 'score', 'คะแนนและเกรด', 'ตัดเกรด · ส่งออก')}
-      ${tile('#/help', 'help', 'นักเรียนต้องการครู', d.helpNew ? 'รอครูติดต่อ ' + d.helpNew + ' คน' : 'ไม่มีรายการใหม่', d.helpNew || 0, !!d.helpNew)}
-      ${tile('#/notes', 'note', 'โน้ตครู', d.notesOpen ? 'กำลังเก็บ ' + d.notesOpen + ' เรื่อง' : 'จดเรื่องที่ต้องเก็บ')}
       ${tile('#/students', 'students', 'นักเรียน', d.students + ' คน')}
       ${isAdmin() ? tile('#/settings', 'settings', 'ตั้งค่าระบบ', 'คะแนน · LINE OA') : tile('#/me', 'user', 'บัญชีของฉัน', 'เปลี่ยนรหัสผ่าน')}
     </div>`;
@@ -749,6 +751,7 @@ PAGES.settings = () => {
           <label class="mt">ส่งถึง ID เฉพาะ <span class="small">(เว้นว่าง = ส่งเข้าทุกกลุ่มที่ OA อยู่ · แนะนำให้เว้นว่าง)</span><input name="lineTo" value="${esc(s.lineTo)}" placeholder="Cxxxxxxxx..."></label></details>
         <div class="row wrap"><button type="button" class="btn line sm" onclick="A.lineTest(this)">ส่งการ์ดทดสอบ</button>
         <button type="button" class="btn sm sea" onclick="A.lineMenu(this)">ส่งการ์ดเมนู</button></div>
+        ${lineStatus(s)}
         <p class="small muted" style="margin:10px 0 0">💡 พิมพ์ <b>พด</b> ในแชท LINE (กลุ่มหรือแชทส่วนตัวกับ OA) บอทจะตอบการ์ดเมนูให้อัตโนมัติ</p>
       </div>
       <div class="card pad"><h3 class="mb">🙋 แจ้งเตือนครู “ต้องการครู” (ส่วนตัว)</h3>
@@ -771,6 +774,17 @@ async function taLoad() {
     el.innerHTML = `<ol style="margin:0 0 10px;padding-left:20px;color:var(--text)"><li>ครูแอดเพื่อน LINE OA น้องพลเมืองดี</li><li>พิมพ์ในแชทส่วนตัวกับ OA ว่า <b style="font-size:1.05rem;color:var(--sea)">ลงทะเบียนครู ${esc(t.code)}</b></li><li>OA ตอบว่า “ลงทะเบียนเรียบร้อย” = ใช้ได้</li></ol>
       <div class="row wrap">${t.count ? `<span class="chip ok">ครูที่รับแจ้งเตือน ${t.count} คน</span>` : '<span class="chip warn">ยังไม่มีครูลงทะเบียน</span>'}<button type="button" class="btn ghost sm right" onclick="A.taReset()">ล้าง/เปลี่ยนรหัส</button></div>`;
   } catch (e) {}
+}
+
+/** สถานะการ์ดค้างส่ง (โควตาหมด) + ผล webhook ล่าสุด */
+function lineStatus(s) {
+  let L = null; try { L = s.lineLast ? JSON.parse(s.lineLast) : null; } catch (e) {}
+  const last = !L ? 'ยังไม่เคยได้รับข้อความจาก LINE (ถ้าพิมพ์ในกลุ่มแล้วยังขึ้นแบบนี้ = Webhook ยังไม่ได้ใช้ Deploy เวอร์ชันใหม่)'
+    : L.error ? `${esc(L.ts)} · ❌ ${esc(L.error)}`
+    : `${esc(L.ts)} · พิมพ์ใน${esc(L.where)} · การ์ดค้าง ${L.waiting} ใบ · ส่งออก ${L.sent} ใบ · LINE ตอบ ${L.reply === '200' ? 'สำเร็จ ✓' : L.reply === '-' ? '(ไม่มีอะไรต้องส่ง)' : '❌ ' + esc(L.reply)}`;
+  return `<div class="small mt" style="padding:10px 12px;border-radius:12px;background:var(--info-bg)">
+    <div class="row"><span class="grow">⏳ การ์ดค้างส่ง (โควตาหมด): <b>${s.lineQueue || 0} ใบ</b></span>${s.lineQueue ? '<button type="button" class="btn sm" onclick="A.lineQueueClear()">ล้าง</button>' : ''}</div>
+    <div class="muted" style="margin-top:4px">ข้อความล่าสุดที่ OA ได้รับ: ${last}</div></div>`;
 }
 
 /* ============================== โน้ตครู (เก็บเอกสาร / เก็บค่า) ============================== */
@@ -861,7 +875,7 @@ function helpTeacher() {
 function renderHelpTeacher() {
   const rows = HP.filter === 'new' ? HP.list.filter(h => h.status === 'new') : HP.list;
   const newN = HP.list.filter(h => h.status === 'new').length;
-  view(`<div class="sec-title"><h2>${ic('help', 'hi')}นักเรียนต้องการครู</h2></div>
+  view(`<div class="sec-title"><h2>${ic('help', 'hi')}ให้คำปรึกษานักเรียน</h2></div>
     ${seg([['new', `รอครูติดต่อ ${newN}`], ['all', 'ทั้งหมด']], HP.filter, 'A.hpFilter')}
     ${rows.map(h => { const m = moodOf(h.mood), bad = ['gloomy', 'rain', 'storm'].includes(h.mood);
       return `<div class="card acard help-card${bad ? ' bad' : ''}"><div class="row"><span class="mood-big">${m[1]}</span><div class="grow">${stuLine(h.username)}<div class="small muted">${m[2]} · ${thDate(h.ts)} ${timeOf(h.ts)} น.</div></div>
@@ -881,7 +895,7 @@ PAGES.me = () => {
     <div class="grow"><h3>${esc(u.firstName)}</h3><div class="small muted">${esc(u.username)} · ${ROLE_TH[u.role]}${u.classRole ? ' · ' + CLASSROLE_TH[u.classRole] : ''}</div></div></div>
     <div class="sec-title"><h3>เมนู</h3></div>
     <div class="list">
-      ${isTeacher() ? link('#/notes', 'note', 'โน้ตครู') + link('#/help', 'help', 'นักเรียนต้องการครู') : link('#/help', 'help', 'ต้องการครู') + link('#/notes', 'note', 'ประกาศจากครู')}
+      ${isTeacher() ? link('#/notes', 'note', 'โน้ตครู') + link('#/help', 'help', 'ให้คำปรึกษานักเรียน') : link('#/help', 'help', 'ต้องการครู') + link('#/notes', 'note', 'ประกาศจากครู')}
       ${link('#/act/special', 'special', 'กิจกรรมพิเศษ')}
       ${link('#/score', 'score', isTeacher() ? 'คะแนนและเกรด' : 'คะแนนของฉัน')}
       ${isTeacher() ? link('#/ledger', 'ledger', 'รายรับ-รายจ่าย') + link('#/students', 'students', 'นักเรียนและครู') : ''}
@@ -1329,6 +1343,10 @@ const A = {
   async lineGroupDel(id) {
     if (!UI.confirm('ลบกลุ่มนี้ออกจากรายการส่งแจ้งเตือน?')) return;
     try { await api('lineGroupRemove', { id }); bust('settingsGet'); PAGES.settings(); } catch (e) { UI.toast(e.message, 'err'); }
+  },
+  async lineQueueClear() {
+    if (!UI.confirm('ล้างการ์ดที่ค้างส่งทั้งหมด?')) return;
+    try { await api('lineQueueClear'); UI.toast('ล้างแล้ว'); bust('settingsGet'); PAGES.settings(); } catch (e) { UI.toast(e.message, 'err'); }
   },
   async lineMenu(btn) {
     btn.disabled = true;
