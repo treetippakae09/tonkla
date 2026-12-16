@@ -11,7 +11,7 @@
  */
 
 var CFG = {
-  FOLDER_ID: '1P2nR3L1-_g2rpj5r3GCkK4a99P_6Of3J', // โฟลเดอร์ Google Drive เก็บภาพ (เว้นว่าง = ระบบสร้างโฟลเดอร์ให้เอง)
+  FOLDER_ID: '1P2nR3L1-_g2rpj5r3GCkK4a99P_6Of3J', // โฟลเดอร์ Google Drive เก็บภาพ (เว้นว่าปง = ระบบสร้างโฟลเดอร์ให้เอง)
   IMAGE_KEEP_DAYS: 10,                              // ลบภาพอัตโนมัติเมื่อเก่ากว่า (วัน)
   TZ: 'Asia/Bangkok',
   MENU_KEYWORDS: ['พด'],                            // พิมพ์คำเหล่านี้ใน LINE แล้วบอทตอบการ์ดเมนู (เพิ่มคำได้)
@@ -30,6 +30,7 @@ var SCHEMA = {
   Notes:         ['id', 'title', 'detail', 'notifyMsg', 'remindMsg', 'tick', 'fieldLabel', 'closed', 'createdBy', 'ts', 'active'],
   NoteTicks:     ['noteId', 'username', 'done', 'value', 'by', 'ts'],
   Help:          ['id', 'username', 'mood', 'message', 'want', 'status', 'handledBy', 'note', 'ts'],
+  Redo:          ['id', 'username', 'part', 'message', 'status', 'until', 'handledBy', 'note', 'ts'],
   LineQueue:     ['id', 'json', 'ts'],
   RoundScores:   ['round', 'username', 'score', 'parts', 'by', 'ts']  // คะแนนแต่ละรอบ (เก็บ 40 / กลางภาค 10 / เก็บ 50)   // การ์ดที่ส่งไม่ได้เพราะโควตา LINE หมด รอส่งฟรีด้วย reply
 };
@@ -585,6 +586,11 @@ ACTIONS.dutyReport = function (req, u) {
   need_(u.role === 'student', 'สำหรับนักเรียน');
   need_(req.image, 'กรุณาแนบภาพ');
   var date = today_();
+  if (req.date && req.date !== date) {
+    need_(redoActive_(u.username, 'duty'), 'ครูยังไม่ได้อนุมัติให้ส่งเวรย้อนหลัง');
+    need_(/^\d{4}-\d{2}-\d{2}$/.test(req.date) && req.date < date, 'วันที่ไม่ถูกต้อง');
+    date = req.date;
+  }
   var fileId = saveImage_(req.image, 'duty_' + u.username);
   return lock_(function () {
     var row = read_('Duty').filter(function (r) { return r.date === date && r.username === u.username; })[0];
@@ -639,17 +645,45 @@ function dutyPendingDates_() {
   return Object.keys(m).sort().reverse().map(function (d) { return { date: d, n: m[d] }; });
 }
 
-/** จำนวนครั้งเวรสะอาดมากที่สุดในห้อง (= เต็ม) */
-function dutyTop_() {
-  var c = {}, top = 0;
-  read_('Duty').forEach(function (r) { if (r.status === 'clean') { c[r.username] = (c[r.username] || 0) + 1; top = Math.max(top, c[r.username]); } });
-  return top;
+/**
+ * จำนวนครั้งที่ "ถึงเวร" ของนักเรียนแต่ละคน ในช่วงวันที่ (from, to]
+ * นับเฉพาะวันที่มีการใช้ระบบเวรจริง (มีคนส่งรายงานเวรวันนั้น) และตรงกับวันเวรของนักเรียน
+ * วันนี้ยังไม่นับ ถ้านักเรียนยังไม่ได้ส่ง (ยังมีเวลาส่ง) · ถ้าส่งรายงานในวันที่ไม่ใช่วันเวรของตน ก็นับให้ด้วย
+ */
+function dutyDays_(rows, studs, from, to, missed) {
+  var dates = {}, mine = {}, today = today_(), out = {}, clean = {};
+  rows.forEach(function (r) {
+    if (!inRange_(r.date, from, to)) return;
+    dates[r.date] = 1;
+    (mine[r.username] = mine[r.username] || {})[r.date] = 1;
+    if (r.status === 'clean') clean[r.username + '|' + r.date] = 1;
+  });
+  var list = Object.keys(dates);
+  studs.forEach(function (s) {
+    var days = String(s.dutyDay || '').split(','), m = mine[s.username] || {}, n = 0;
+    var miss = [];
+    list.forEach(function (d) {
+      var hit = false;
+      if (m[d]) hit = true;
+      else if (d !== today && days.indexOf(String(new Date(d + 'T12:00:00').getDay())) >= 0) hit = true;
+      if (!hit) return;
+      n++;
+      if (!clean[s.username + '|' + d] && d !== today) miss.push(d);
+    });
+    out[s.username] = n;
+    if (missed) missed[s.username] = miss.sort().reverse();
+  });
+  return out;
 }
 
 ACTIONS.dutyMy = function (req, u) {
   var rows = read_('Duty').filter(function (r) { return r.username === u.username; })
     .sort(function (a, b) { return a.date < b.date ? 1 : -1; });
-  return { rows: rows.map(function (r) { delete r._r; return r; }), clean: rows.filter(function (r) { return r.status === 'clean'; }).length, target: dutyTop_(), dutyDay: u.dutyDay, today: today_() };
+  var since = settings_().scoreSince || '';
+  var missed = {}, days = dutyDays_(read_('Duty'), [u], since, '', missed)[u.username] || 0;
+  var rd = redoActive_(u.username, 'duty');
+  var clean = rows.filter(function (r) { return r.status === 'clean' && inRange_(r.date, since, ''); }).length;
+  return { rows: rows.map(function (r) { delete r._r; return r; }), clean: clean, target: days, since: since, missed: missed[u.username] || [], redo: rd ? { until: rd.until } : null, dutyDay: u.dutyDay, today: today_() };
 };
 
 /* ---------- กิจกรรม / กิจกรรมพิเศษ ---------- */
@@ -672,10 +706,11 @@ ACTIONS.actList = function (req, u) {
     });
     return acts.map(function (a) { var o = cleanAct_(a), c = cnt[a.id] || {}; o.sent = c.sent || 0; o.pending = c.pending || 0; o.approved = c.approved || 0; o.students = studs; return o; });
   }
-  var mine = {};
+  var mine = {}, rd = redoActive_(u.username, kind);
   subs.forEach(function (s) { if (s.username === u.username) mine[s.activityId] = s; });
   return acts.map(function (a) {
     var o = cleanAct_(a), s = mine[a.id];
+    if (rd && o.closed && !(s && s.status === 'approved')) { o.closed = false; o.redo = rd.until; }
     o.my = s ? { id: s.id, answer: s.answer, fileId: s.fileId, status: s.status, points: num_(s.points), note: s.note, ts: s.ts } : null;
     return o;
   });
@@ -727,7 +762,7 @@ ACTIONS.actSubmit = function (req, u) {
   need_(u.role === 'student', 'สำหรับนักเรียน');
   var act = read_('Activities').filter(function (a) { return a.id === req.activityId && a.active !== 'FALSE'; })[0];
   need_(act, 'ไม่พบกิจกรรม');
-  need_(act.closed !== 'TRUE', 'กิจกรรมนี้ปิดรับส่งแล้ว');
+  need_(act.closed !== 'TRUE' || redoActive_(u.username, kindOf_(act.kind)), 'กิจกรรมนี้ปิดรับส่งแล้ว');
   if (kindOf_(act.kind) === 'assembly') need_(String(req.answer || '').trim().length >= 10, 'กรุณาสรุปความรู้หน้าเสาธงอย่างน้อย 10 ตัวอักษร');
   need_(String(req.answer || '').trim() || req.image, 'กรุณาตอบคำถามหรือแนบภาพ');
   var fileId = req.image ? saveImage_(req.image, act.kind + '_' + u.username) : '';
@@ -831,8 +866,8 @@ function scoreCalc_(from, to, onlyUser) {
   var scale = gradeScale_();
 
   var sv = savingTotals_(savingData_(), from, to);
-  var dutyClean = {}, dutySent = {}, dutyAny = false;
-  read_('Duty').forEach(function (r) {
+  var dutyClean = {}, dutySent = {}, dutyAny = false, dutyRows = read_('Duty');
+  dutyRows.forEach(function (r) {
     if (!inRange_(r.date, from, to)) return;
     dutyAny = true;
     if (r.fileId) dutySent[r.username] = (dutySent[r.username] || 0) + 1;
@@ -855,12 +890,14 @@ function scoreCalc_(from, to, onlyUser) {
   });
   // เต็มของแต่ละส่วน = คนที่ทำได้มากที่สุดในห้อง (ในช่วงวันที่นี้)
   var studsAll = students_(), M = { duty: 0, act: 0, special: 0, assembly: 0 };
+  var dutyDays = dutyDays_(dutyRows, studsAll, from, to); // เต็มของเวร = จำนวนครั้งที่ถึงเวรของแต่ละคน
   studsAll.forEach(function (s) {
     var e = E[s.username];
     M.duty = Math.max(M.duty, dutyClean[s.username] || 0);
     if (e) { M.act = Math.max(M.act, e.normal.pts); M.special = Math.max(M.special, e.special.pts); M.assembly = Math.max(M.assembly, e.assembly.pts); }
   });
-  var active = { saving: sv.top > 0, duty: M.duty > 0, act: M.act > 0, special: M.special > 0, assembly: M.assembly > 0 };
+  var anyDays = studsAll.some(function (s) { return dutyDays[s.username] > 0; });
+  var active = { saving: sv.top > 0, duty: anyDays, act: M.act > 0, special: M.special > 0, assembly: M.assembly > 0 };
   var wsum = 0;
   PARTS.forEach(function (k) { if (active[k]) wsum += W[k]; });
 
@@ -871,7 +908,8 @@ function scoreCalc_(from, to, onlyUser) {
     var e = E[s.username] || { normal: Z, special: Z, assembly: Z }, cash = r2_(sv.tot[s.username] || 0);
     var raw = {
       saving: sv.top ? Math.min(1, cash / sv.top) : 0,
-      duty: M.duty ? Math.min(1, (dutyClean[s.username] || 0) / M.duty) : 0,
+      // ยังไม่เคยถึงเวรในช่วงนี้ = ไม่ได้พลาดอะไร ได้เต็ม
+      duty: dutyDays[s.username] ? Math.min(1, (dutyClean[s.username] || 0) / dutyDays[s.username]) : 1,
       act: M.act ? Math.min(1, e.normal.pts / M.act) : 0,
       special: M.special ? Math.min(1, e.special.pts / M.special) : 0,
       assembly: M.assembly ? Math.min(1, e.assembly.pts / M.assembly) : 0
@@ -884,7 +922,7 @@ function scoreCalc_(from, to, onlyUser) {
     out.grade = gradeOf_(out.pct, scale);
     out.detail = {
       savingCash: cash, savingTop: sv.top, savingDays: sv.days,
-      dutySent: dutySent[s.username] || 0, dutyClean: dutyClean[s.username] || 0,
+      dutySent: dutySent[s.username] || 0, dutyClean: dutyClean[s.username] || 0, dutyDays: dutyDays[s.username] || 0,
       actSent: e.normal.sent, actOk: e.normal.ok, actEarned: e.normal.pts,
       specialSent: e.special.sent, specialOk: e.special.ok, specialEarned: e.special.pts,
       assemblySent: e.assembly.sent, assemblyOk: e.assembly.ok, assemblyEarned: e.assembly.pts
@@ -900,6 +938,31 @@ function scoreCalc_(from, to, onlyUser) {
 ACTIONS.scoreCompute = function (req, u) {
   var from = req.all ? '' : (settings_().scoreSince || '');
   return scoreCalc_(from, '', isTeacher_(u) ? '' : u.username);
+};
+
+/** ภาพรวมห้องสำหรับครู: คะแนนทุกคนทุกส่วน + เส้นเวลารายวัน */
+ACTIONS.classOverview = function (req, u) {
+  need_(isTeacher_(u), 'เฉพาะครู');
+  var since = settings_().scoreSince || '', from = req.all ? '' : since;
+  var R = scoreCalc_(from, '', '');
+  var nDays = Math.min(60, Math.max(7, num_(req.days) || 30));
+  var start = Utilities.formatDate(new Date(Date.now() - nDays * 864e5), CFG.TZ, 'yyyy-MM-dd');
+  var day = {}, key = function (d) { return day[d] = day[d] || { date: d, saving: 0, savers: 0, dutyOk: 0, dutySent: 0, sent: 0, ok: 0 }; };
+  for (var i = nDays - 1; i >= 0; i--) key(Utilities.formatDate(new Date(Date.now() - i * 864e5), CFG.TZ, 'yyyy-MM-dd'));
+  var sd = savingData_();
+  sd.days.forEach(function (d) {
+    if (!day[d.date]) return;
+    var recs = sd.recs[d.id] || {};
+    Object.keys(recs).forEach(function (k) { var c = num_(recs[k].cash); if (c > 0) { day[d.date].saving += c; day[d.date].savers++; } });
+  });
+  read_('Duty').forEach(function (r) { if (!day[r.date]) return; if (r.fileId) day[r.date].dutySent++; if (r.status === 'clean') day[r.date].dutyOk++; });
+  read_('Submissions').forEach(function (x) {
+    var d = String(x.ts).slice(0, 10); if (!day[d]) return;
+    if (x.status !== 'rejected') day[d].sent++;
+    if (x.status === 'approved') day[d].ok++;
+  });
+  var timeline = Object.keys(day).sort().map(function (k) { return day[k]; });
+  return { calc: R, since: since, all: !!req.all, start: start, timeline: timeline, students: R.rows.length };
 };
 
 /* ---------- รอบคะแนน: เก็บ 40 / สอบกลางภาค 10 / เก็บ 50 ---------- */
@@ -1088,8 +1151,9 @@ ACTIONS.dashboard = function (req, u) {
     });
     var savedToday = read_('SavingDays').some(function (d) { return d.date === today; });
     var helpNew = read_('Help').filter(function (h) { return h.status === 'new'; }).length;
+    var redoNew = read_('Redo').filter(function (h) { return h.status === 'new'; }).length;
     var notesOpen = read_('Notes').filter(function (n) { return n.active !== 'FALSE' && n.closed !== 'TRUE'; }).length;
-    return { role: 'teacher', helpNew: helpNew, notesOpen: notesOpen, pendingAct: pend.normal, pendingSpecial: pend.special, pendingAssembly: pend.assembly, dutyPending: dutyPending, dutyPendingDays: Object.keys(dutyPendingDays).length, dutyToday: dutyToday, savedToday: savedToday, students: students_().length, today: today };
+    return { role: 'teacher', helpNew: helpNew, redoNew: redoNew, notesOpen: notesOpen, pendingAct: pend.normal, pendingSpecial: pend.special, pendingAssembly: pend.assembly, dutyPending: dutyPending, dutyPendingDays: Object.keys(dutyPendingDays).length, dutyToday: dutyToday, savedToday: savedToday, students: students_().length, today: today };
   }
   var sv = savingStatusOf_(savingData_(), u.username);
   var duty = read_('Duty').filter(function (r) { return r.username === u.username && r.date === today; })[0];
@@ -1280,6 +1344,58 @@ ACTIONS.helpUpdate = function (req, u) {
     return true;
   });
 };
+
+/* ---------- ขอส่งงานเพิ่ม / แก้ไข (นักเรียนขอ → ครูอนุมัติ → เปิดให้ส่งได้กี่วัน) ---------- */
+var REDO_PART = { duty: 'ทำเวร', assembly: 'เข้าแถว', normal: 'กิจกรรม', special: 'กิจกรรมพิเศษ' };
+function redoActive_(username, part) {
+  var t = today_();
+  return read_('Redo').filter(function (r) { return r.username === username && r.part === part && r.status === 'approved' && r.until >= t; })[0] || null;
+}
+ACTIONS.redoSend = function (req, u) {
+  need_(u.role === 'student', 'สำหรับนักเรียน');
+  need_(REDO_PART[req.part], 'ไม่รู้จักส่วนนี้');
+  var open = read_('Redo').filter(function (r) { return r.username === u.username && r.part === req.part && (r.status === 'new' || (r.status === 'approved' && r.until >= today_())); })[0];
+  need_(!open, open && open.status === 'new' ? 'ส่งคำขอไปแล้ว รอครูอนุมัตินะ' : 'ครูเปิดให้ส่งอยู่แล้ว ไปส่งงานได้เลย');
+  var o = { id: uid_(), username: u.username, part: req.part, message: String(req.message || '').trim().slice(0, 300), status: 'new', until: '', handledBy: '', note: '', ts: now_() };
+  lock_(function () { append_('Redo', [o]); });
+  var ids = teacherLine_(), alerted = false;
+  if (ids.length && settings_().lineToken) { try { lineRedoCard_(o, u, ids); alerted = true; } catch (e) {} }
+  return { ok: true, alerted: alerted };
+};
+ACTIONS.redoMine = function (req, u) {
+  var t = today_();
+  return read_('Redo').filter(function (r) { return r.username === u.username; }).sort(function (a, b) { return a.ts < b.ts ? 1 : -1; }).slice(0, 20)
+    .map(function (r) { return { id: r.id, part: r.part, message: r.message, status: r.status === 'approved' && r.until < t ? 'expired' : r.status, until: r.until, note: r.note, ts: r.ts }; });
+};
+ACTIONS.redoList = function (req, u) {
+  need_(isTeacher_(u), 'เฉพาะครู');
+  var t = today_();
+  return read_('Redo').sort(function (a, b) { return a.ts < b.ts ? 1 : -1; }).slice(0, 200)
+    .map(function (r) { return { id: r.id, username: r.username, part: r.part, message: r.message, status: r.status === 'approved' && r.until < t ? 'expired' : r.status, until: r.until, handledBy: r.handledBy, note: r.note, ts: r.ts }; });
+};
+ACTIONS.redoDecide = function (req, u) {
+  need_(isTeacher_(u), 'เฉพาะครู');
+  return lock_(function () {
+    var r = read_('Redo').filter(function (x) { return x.id === req.id; })[0];
+    need_(r, 'ไม่พบคำขอ');
+    if (req.approve) {
+      var days = Math.min(30, Math.max(1, num_(req.days) || 3));
+      r.status = 'approved'; r.until = Utilities.formatDate(new Date(Date.now() + (days - 1) * 864e5), CFG.TZ, 'yyyy-MM-dd');
+    } else { r.status = 'rejected'; r.until = ''; }
+    r.note = String(req.note || '').slice(0, 200); r.handledBy = u.username; update_('Redo', [r]);
+    return { status: r.status, until: r.until };
+  });
+};
+function lineRedoCard_(o, s, ids) {
+  var th = CARD_THEME.help;
+  var rows = [{ type: 'text', text: 'เลขที่ ' + (s.no || '-') + '  ' + s.firstName + (s.nickname ? ' (' + s.nickname + ')' : ''), weight: 'bold', size: 'md', color: '#1F2D3D', wrap: true },
+    { type: 'text', text: 'ขอส่งเพิ่ม: ' + REDO_PART[o.part], size: 'sm', color: '#0E7490', weight: 'bold' }];
+  if (o.message) rows.push({ type: 'text', text: '💬 ' + o.message, size: 'sm', color: '#3B4A59', wrap: true });
+  rows.push({ type: 'text', text: '🕒 ' + o.ts.slice(11, 16) + ' น.  ' + thDate_(o.ts.slice(0, 10)), size: 'xs', color: '#8A94A3' });
+  var card = flexCard_('help', '📝 นักเรียนขอส่งงานเพิ่ม', 'กดเปิดแอปเพื่ออนุมัติ / ไม่อนุมัติ', [infoBox_(th, rows)], 'อนุมัติในแอป', 'redo');
+  var tok = settings_().lineToken;
+  ids.forEach(function (to) { lineCall_('https://api.line.me/v2/bot/message/push', { to: to, messages: [card] }, tok); });
+}
 
 ACTIONS.teacherAlertInfo = function (req, u) {
   need_(u.role === 'admin', 'เฉพาะครูแอดมิน');

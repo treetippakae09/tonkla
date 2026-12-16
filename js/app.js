@@ -223,6 +223,7 @@ PAGES.home = () => load('dashboard', {}, d => {
     h += `<div class="tiles">
       ${tile('#/help', 'help', 'ให้คำปรึกษานักเรียน', d.helpNew ? 'รอครูติดต่อ ' + d.helpNew + ' คน' : 'ไม่มีรายการใหม่', d.helpNew || 0, !!d.helpNew)}
       ${tile('#/notes', 'note', 'โน้ตครู', d.notesOpen ? 'กำลังเก็บ ' + d.notesOpen + ' เรื่อง' : 'จดเรื่องที่ต้องเก็บ')}
+      ${tile('#/redo', 'act', 'คำขอส่งงานเพิ่ม', d.redoNew ? 'รออนุมัติ ' + d.redoNew + ' คำขอ' : 'ไม่มีคำขอใหม่', d.redoNew || 0, !!d.redoNew)}
       ${tile('#/saving', 'saving', 'ออมเงินวันนี้', d.savedToday ? 'บันทึกแล้ว ✓' : 'ยังไม่บันทึก', 0, !d.savedToday)}
       ${tile('#/duty', 'duty', 'ตรวจเวร', d.dutyPending ? `ยังไม่ตรวจ ${d.dutyPending} รายการ${d.dutyPendingDays > 1 ? ' (' + d.dutyPendingDays + ' วัน)' : ''}` : `ส่งวันนี้ ${d.dutyToday} คน · ตรวจครบ ✓`, d.dutyPending, !!d.dutyPending)}
       ${tile('#/review/normal', 'act', 'อนุมัติกิจกรรม', 'รอตรวจ ' + d.pendingAct + ' รายการ', d.pendingAct)}
@@ -435,7 +436,8 @@ function dutyStudent() {
       <div class="card pad mt"><h3>วันนี้ ${thDate(d.today)}</h3>
         <p class="small muted" style="margin:4px 0 12px">${isDuty ? 'วันนี้เป็นวันเวรของเธอ ถ่ายภาพหลังทำความสะอาดเสร็จนะ' : 'วันนี้ไม่ใช่วันเวรปกติ แต่ส่งภาพช่วยเพื่อนได้'}</p>
         ${today ? `<div class="row mb">สถานะ: ${statusChip(today.status)}</div>` : ''}
-        ${today && today.status === 'clean' ? '<p class="center">🎉 ครูตรวจแล้ว สะอาดมาก!</p>' : `
+        ${d.redo && d.missed.length ? `<div class="redo ok mb">✅ ครูเปิดให้ส่งเวรย้อนหลังถึง ${thDate(d.redo.until)}</div><label>ส่งเวรของวันที่<select id="dutyDate">${today && today.status === 'clean' ? '' : `<option value="">วันนี้ ${thDate(d.today)}</option>`}${d.missed.map(x => `<option value="${x}">${thDate(x, true)} (พลาด)</option>`).join('')}</select></label>` : ''}
+        ${today && today.status === 'clean' && !(d.redo && d.missed.length) ? '<p class="center">🎉 ครูตรวจแล้ว สะอาดมาก!</p>' : `
         <label class="photo-pick">📷 ${today ? 'ส่งภาพใหม่' : 'ถ่ายภาพ / เลือกภาพรายงานเวร'}<input type="file" accept="image/*" capture="environment" onchange="A.pickPhoto(this,'dutyPrev')"></label>
         <img id="dutyPrev" class="preview hidden" alt="">
         <button class="btn primary block big mt hidden" id="dutySend" onclick="A.dutySend(this)">ส่งรายงานเวร</button>`}
@@ -550,7 +552,7 @@ function actOpenLinked(list) {
 }
 function actStudentCard(a, kind) {
   const m = a.my, st = m ? m.status : 'none', exp = !a.closed || ACT_OPEN.has(a.id);
-  const head = `<div class="row acard-head" ${a.closed ? `onclick="A.actExp('${a.id}')"` : ''}><h3 class="grow">${esc(a.title)}</h3>${statusChip(st)}${a.closed ? `<span class="caret">${exp ? '▴' : '▾'}</span>` : ''}</div>`;
+  const head = `<div class="row acard-head" ${a.closed ? `onclick="A.actExp('${a.id}')"` : ''}><h3 class="grow">${esc(a.title)}</h3>${a.redo ? `<span class="chip ok">เปิดส่งเพิ่มถึง ${thDate(a.redo)}</span>` : ''}${statusChip(st)}${a.closed ? `<span class="caret">${exp ? '▴' : '▾'}</span>` : ''}</div>`;
   if (!exp) return `<div class="card acard closed">${head}</div>`;
   return `<div class="card acard${a.closed ? ' closed' : ''}">${head}
     <div class="small muted">${thDate(a.date)} · ${fx(a.points)} คะแนน${a.due ? ' · ส่งภายใน ' + thDate(a.due) : ''}</div>
@@ -569,7 +571,18 @@ const SCT = { tab: 'now' };
 const PART_LIST = [['saving', 'saving', 'ออมเงิน'], ['duty', 'duty', 'ทำเวร'], ['assembly', 'assembly', 'เข้าแถว'], ['act', 'act', 'กิจกรรม'], ['special', 'special', 'กิจกรรมพิเศษ']];
 
 /** รายละเอียดคะแนนแต่ละส่วน: ทำไปกี่ครั้ง ได้กี่คะแนน (ใช้ทั้งนักเรียนและครู) */
-function scoreParts(r, d) {
+const REDO_OF = { duty: 'duty', assembly: 'assembly', act: 'normal', special: 'special' };
+const REDO_GO = { duty: '#/duty', assembly: '#/act/assembly', normal: '#/act/normal', special: '#/act/special' };
+function redoBtn(k, full, redo) {
+  const part = REDO_OF[k];
+  if (isTeacher() || !part || !redo) return '';
+  const r = redo.find(x => x.part === part && (x.status === 'new' || x.status === 'approved'));
+  if (r && r.status === 'new') return `<div class="redo wait">⏳ ส่งคำขอแล้ว รอครูอนุมัติ</div>`;
+  if (r) return `<div class="redo ok">✅ ครูเปิดให้ส่งเพิ่มถึง ${thDate(r.until)} <a class="btn sm ok" href="${REDO_GO[part]}">ไปส่งงาน →</a></div>`;
+  if (full) return '';
+  return `<button class="btn sm redo-btn" onclick="A.redoAsk('${part}')">📝 ขอส่งงานเพิ่ม / แก้ไข</button>`;
+}
+function scoreParts(r, d, redo) {
   const W = d.weights, t = d.targets, x = r.detail;
   const got = (a, b, unit) => `ได้ <b class="got">${a}</b> จากเต็ม <b>${b}</b> ${unit}`;
   const sub = {
@@ -584,7 +597,7 @@ function scoreParts(r, d) {
   return `<div class="card pad bars">${PART_LIST.map(([k, icn, l]) => {
       const on = d.active[k], v = r[k], w = W[k];
       return `<div class="b${on ? '' : ' off'}"><div class="row">${icBadge(icn, 'sm')}<span>${l}</span><b class="right">${on ? fx(v) + '/' + fx(w) : '—'}</b></div>
-        <div class="prog"><i style="width:${on && w ? Math.min(100, v / w * 100) : 0}%"></i></div><div class="small muted">${on ? sub[k] : 'ยังไม่มีข้อมูลส่วนนี้ (ไม่นำมาคิด)'}</div></div>`;
+        <div class="prog"><i style="width:${on && w ? Math.min(100, v / w * 100) : 0}%"></i></div><div class="small muted">${on ? sub[k] : 'ยังไม่มีข้อมูลส่วนนี้ (ไม่นำมาคิด)'}</div>${on ? redoBtn(k, w && v >= w, redo) : ''}</div>`;
     }).join('')}<p class="small muted" style="margin:4px 0 0">“เต็ม” = เพื่อนที่ทำได้มากที่สุดในห้อง ใครทำได้เท่าคนนั้นได้คะแนนเต็มส่วนนั้น</p></div>
     ${weak && r[weak] < W[weak] ? `<div class="card pad mt warn-box small">💡 ส่วนที่ควรเก็บคะแนนเพิ่ม: <b>${PART_LIST.find(p => p[0] === weak)[2]}</b> (${fx(r[weak])}/${fx(W[weak])})</div>` : ''}`;
 }
@@ -602,20 +615,59 @@ PAGES.score = (tab) => {
   if (SC) renderScore();
 };
 
+function myHeat(g, d, r, gr) {
+  const cols = PART_LIST.filter(([k]) => d.active[k] || g.rounds.some(c => gr && gr.rounds[c.key] && gr.rounds[c.key].parts && gr.rounds[c.key].parts[k] !== undefined));
+  if (!cols.length) return '';
+  const cell = (v, max) => max ? `<span class="c" style="background:${heatColor(Math.min(1, v / max))}">${fx(v)}<small>/${fx(max)}</small></span>` : `<span class="c na">–</span>`;
+  const rowsH = [];
+  g.rounds.forEach(c => {
+    const x = gr && gr.rounds[c.key];
+    if (!x || !x.parts) return;
+    rowsH.push(`<div class="hrow"><span class="nm">${esc(c.name.replace('คะแนนเก็บ', 'เก็บ'))}</span>${cols.map(([k]) => x.parts[k] !== undefined ? cell(x.parts[k], x.pmax ? x.pmax[k] : 0) : '<span class="c na">–</span>').join('')}<span class="tot"><i style="width:${x.score / c.max * 100}%;background:${heatColor(x.score / c.max)}"></i><b>${fx(x.score)}/${c.max}</b></span></div>`);
+  });
+  rowsH.push(`<div class="hrow"><span class="nm">สะสมตอนนี้</span>${cols.map(([k]) => d.active[k] ? cell(r[k], d.weights[k]) : '<span class="c na">–</span>').join('')}<span class="tot"><i style="width:${r.pct}%;background:${heatColor(r.pct / 100)}"></i><b>${Math.round(r.pct)}%</b></span></div>`);
+  return `<div class="card pad mb"><h3 class="mb">🟩 ตารางสีคะแนนของฉัน</h3>
+    <div class="heat mine"><div class="hrow hh"><span class="nm"></span>${cols.map(([k]) => `<span class="c">${PART_NAME[k]}</span>`).join('')}<span class="tot">รวม</span></div>${rowsH.join('')}</div>
+    <div class="small muted mt">เขียว = ได้เต็ม · เหลือง = ครึ่ง ๆ · แดง = ยังไม่ได้ · ส่วนไหนน้อย กด “ขอส่งงานเพิ่ม” ด้านล่างได้</div></div>`;
+}
+
 function scoreStudent() {
-  return load('scoreCompute', {}, d => load('roundsGet', {}, g => {
+  return load('scoreCompute', {}, d => load('roundsGet', {}, g => load('redoMine', {}, redo => {
     const r = d.rows[0], gr = g.rows[0];
     if (!r) return view(empty('ยังไม่มีข้อมูลคะแนน'));
     const anyRound = g.rounds.some(c => gr && gr.rounds[c.key]);
     view(`<div class="sec-title"><h2>${ic('score','hi')}คะแนนของฉัน</h2></div>
+      ${myHeat(g, d, r, gr)}
       ${anyRound ? `<div class="card pad"><h3 class="mb">📑 คะแนนแต่ละรอบ</h3>
         ${g.rounds.map(c => { const x = gr.rounds[c.key]; return `<div style="padding:6px 0;border-bottom:1px dashed var(--soft)"><div class="row"><span class="grow">${esc(c.name)}</span><b>${x ? fx(x.score) : '<span class="muted">รอครู</span>'}</b><span class="muted small">/${c.max}</span></div>${x && x.parts ? roundPartsHtml(x, (g.info || {})[c.key]) : ''}</div>`; }).join('')}
         <div class="row mt"><b class="grow">รวม</b><b style="font-size:1.3rem">${fx(gr.total)}</b><span class="muted small">/${g.maxSum}</span>${gr.complete ? `<span class="small" style="margin-left:10px">เกรด</span><span class="grade ${gradeCls(gr.grade)}" style="margin-left:4px">${esc(gr.grade)}</span>` : ''}</div></div>` : ''}
       <div class="sec-title"><h3>📈 คะแนนสะสม${g.since ? 'รอบปัจจุบัน' : ''}</h3></div>
       <div class="card pad center"><div class="small muted">คะแนนสะสมตอนนี้</div><div class="big-grade">${fx(r.total)}<span style="font-size:1.2rem" class="muted">/${fx(d.wsum)}</span></div><div class="small muted">คิดเป็น ${fx(r.pct)}%</div>${sinceNote(d)}</div>
-      <div class="mt">${scoreParts(r, d)}</div>`);
-  }));
+      <div class="mt">${scoreParts(r, d, redo)}</div>
+      ${redo.length ? `<div class="sec-title"><h3>📝 คำขอส่งงานเพิ่มของฉัน</h3></div><div class="list">${redo.map(x => `<div class="li"><div class="grow"><div class="t">${REDO_TH[x.part]}</div><div class="s">${thDate(x.ts.slice(0, 10))}${x.message ? ' · ' + esc(x.message) : ''}${x.note ? ' · ครู: ' + esc(x.note) : ''}</div></div>${redoChip(x)}</div>`).join('')}</div>` : ''}`);
+  })));
 }
+const REDO_TH = { duty: 'ทำเวร', assembly: 'เข้าแถว', normal: 'กิจกรรม', special: 'กิจกรรมพิเศษ' };
+function redoChip(x) {
+  return { new: '<span class="chip warn">รอครู</span>', approved: `<span class="chip ok">เปิดถึง ${thDate(x.until)}</span>`, rejected: '<span class="chip bad">ไม่อนุมัติ</span>', expired: '<span class="chip">หมดเวลา</span>' }[x.status] || '';
+}
+
+/* ---------- คำขอส่งงานเพิ่ม (ครู) ---------- */
+PAGES.redo = () => {
+  if (!isTeacher()) return location.hash = '#/score';
+  load('redoList', {}, list => {
+    const nw = list.filter(x => x.status === 'new'), old = list.filter(x => x.status !== 'new');
+    const card = x => `<div class="card pad mb"><div class="row"><b class="grow">${stuLine(x.username)}</b>${redoChip(x)}</div>
+      <div class="mt">ขอส่งเพิ่ม: <b>${REDO_TH[x.part]}</b></div>${x.message ? `<div class="small" style="margin-top:4px">💬 ${esc(x.message)}</div>` : ''}
+      <div class="small muted">${thDate(x.ts.slice(0, 10))} ${timeOf(x.ts)} น.</div>
+      ${x.status === 'new' ? `<div class="row wrap mt"><label class="small">เปิดให้ส่งได้ <select id="rd_${x.id}"><option value="1">1 วัน</option><option value="3" selected>3 วัน</option><option value="7">7 วัน</option><option value="14">14 วัน</option></select></label>
+        <button class="btn sm bad right" onclick="A.redoDecide('${x.id}',false)">ไม่อนุมัติ</button><button class="btn sm ok" onclick="A.redoDecide('${x.id}',true)">✓ อนุมัติ</button></div>` : ''}</div>`;
+    view(`<div class="sec-title"><h2>${ic('act','hi')}คำขอส่งงานเพิ่ม</h2></div>
+      <p class="small muted" style="margin:0 4px 10px">อนุมัติแล้ว นักเรียนส่งงานที่ปิดไปแล้ว / เวรวันที่พลาด ได้จนถึงวันที่กำหนด จากนั้นครูตรวจตามปกติ</p>
+      ${nw.length ? nw.map(card).join('') : empty('ไม่มีคำขอใหม่')}
+      ${old.length ? `<div class="sec-title"><h3>ที่จัดการแล้ว</h3></div>${old.slice(0, 30).map(card).join('')}` : ''}`);
+  });
+};
 
 /** รายละเอียดแต่ละส่วนในรอบ: ได้กี่คะแนนจากเต็ม + ทำได้เท่าไรเทียบคนที่ทำได้มากที่สุดในห้อง */
 function roundPartsHtml(x, info) {
@@ -635,6 +687,7 @@ function roundPartsHtml(x, info) {
 
 /* ---------- ภาพรวมห้อง (ครู) ---------- */
 const OV = { all: false, sort: 'no' };
+const PART_NAME = { saving: 'ออม', duty: 'เวร', assembly: 'เข้าแถว', act: 'กิจกรรม', special: 'พิเศษ' };
 const PART_EMO = { saving: '🐷', duty: '🧹', assembly: '🚩', act: '📋', special: '⭐' };
 function heatColor(p) { // p = 0..1 → แดง → เหลือง → เขียว
   if (p === null) return '#eef2f3';
@@ -682,7 +735,7 @@ function renderOverview(head, d) {
   // ตารางสีรายคน
   let list = rows.map((r, i) => ({ r, i }));
   if (OV.sort === 'low') list.sort((a, b) => a.r.pct - b.r.pct); else if (OV.sort === 'high') list.sort((a, b) => b.r.pct - a.r.pct);
-  const heat = `<div class="heat"><div class="hrow hh"><span class="nm">ชื่อ</span>${act.map(([k, , l]) => `<span class="c" title="${l}">${PART_EMO[k]}</span>`).join('')}<span class="tot">รวม</span></div>
+  const heat = `<div class="heat"><div class="hrow hh"><span class="nm">ชื่อ</span>${act.map(([k, , l]) => `<span class="c">${PART_NAME[k]}</span>`).join('')}<span class="tot">รวม</span></div>
     ${list.map(({ r, i }) => `<div class="hrow tap" onclick="A.scPerson(${i})"><span class="nm">${esc(r.no)}. ${esc(r.nickname || r.firstName)}</span>${act.map(([k]) => { const p = pctOf(r, k); return `<span class="c" style="background:${heatColor(p)}">${fx(r[k])}</span>`; }).join('')}<span class="tot"><i style="width:${r.pct}%;background:${heatColor(r.pct / 100)}"></i><b>${Math.round(r.pct)}%</b></span></div>`).join('')}</div>`;
   // ต้องดูแล
   const watch = rows.map((r, i) => ({ r, i })).filter(x => x.r.pct < 50).sort((a, b) => a.r.pct - b.r.pct).slice(0, 8);
@@ -703,7 +756,7 @@ function renderOverview(head, d) {
     <div class="card pad mb"><h3 class="mb">👥 นักเรียนกระจายอยู่ช่วงไหน</h3>${dist}</div>
     ${watch.length ? `<div class="card pad mb warn-box"><h3 class="mb">🔔 ควรติดตาม</h3>${watch.map(({ r, i }) => `<div class="row tap" style="padding:5px 0" onclick="A.scPerson(${i})"><b class="grow">${esc(r.no)}. ${esc(r.nickname || r.firstName)}</b><span class="small">พลาด: ${esc(weakOf(r))}</span><b style="margin-left:8px;color:var(--bad)">${Math.round(r.pct)}%</b></div>`).join('')}</div>` : ''}
     <div class="card pad mb"><h3 class="mb">🟩 ตารางสีรายคน</h3><div class="row mb"><span class="small muted grow">เรียงตาม</span><div class="seg sm">${[['no', 'เลขที่'], ['low', 'น้อย→มาก'], ['high', 'มาก→น้อย']].map(([k, l]) => `<button class="${OV.sort === k ? 'on' : ''}" onclick="A.ovSort('${k}')">${l}</button>`).join('')}</div></div>
-      <div class="small muted mb">เขียว = ได้เต็ม · เหลือง = ครึ่ง ๆ · แดง = ยังไม่ได้ · แตะชื่อดูรายละเอียด<br>${act.map(([k, , l]) => `${PART_EMO[k]} ${l} (${fx(W[k])})`).join(' · ')}</div>${heat}</div>`);
+      <div class="small muted mb">เขียว = ได้เต็ม · เหลือง = ครึ่ง ๆ · แดง = ยังไม่ได้ · แตะชื่อดูรายละเอียด<br>คะแนนเต็ม: ${act.map(([k, , l]) => `${l} ${fx(W[k])}`).join(' · ')}</div>${heat}</div>`);
   window._OVD = { head, d };
 }
 
@@ -1088,7 +1141,7 @@ PAGES.me = () => {
     <div class="grow"><h3>${esc(u.firstName)}</h3><div class="small muted">${esc(u.username)} · ${ROLE_TH[u.role]}${u.classRole ? ' · ' + CLASSROLE_TH[u.classRole] : ''}</div></div></div>
     <div class="sec-title"><h3>เมนู</h3></div>
     <div class="list">
-      ${isTeacher() ? link('#/notes', 'note', 'โน้ตครู') + link('#/help', 'help', 'ให้คำปรึกษานักเรียน') : link('#/help', 'help', 'ต้องการครู') + link('#/notes', 'note', 'ประกาศจากครู')}
+      ${isTeacher() ? link('#/notes', 'note', 'โน้ตครู') + link('#/help', 'help', 'ให้คำปรึกษานักเรียน') + link('#/redo', 'act', 'คำขอส่งงานเพิ่ม') : link('#/help', 'help', 'ต้องการครู') + link('#/notes', 'note', 'ประกาศจากครู')}
       ${link('#/act/special', 'special', 'กิจกรรมพิเศษ')}
       ${link('#/score', 'score', isTeacher() ? 'คะแนนและเกรด' : 'คะแนนของฉัน')}
       ${isTeacher() ? link('#/ledger', 'ledger', 'รายรับ-รายจ่าย') + link('#/students', 'students', 'นักเรียนและครู') : ''}
@@ -1209,7 +1262,7 @@ const A = {
   async dutySend(btn) {
     if (!A._photo) return UI.toast('กรุณาเลือกภาพ', 'err');
     btn.disabled = true; btn.textContent = 'กำลังส่ง...';
-    try { await api('dutyReport', { image: A._photo }); A._photo = null; bust('dutyMy', 'dashboard'); UI.toast('ส่งรายงานเวรแล้ว รอครูตรวจนะ ✓', 'ok'); dutyStudent(); }
+    try { await api('dutyReport', { image: A._photo, date: ($('#dutyDate') || {}).value || '' }); A._photo = null; bust('dutyMy', 'dashboard'); UI.toast('ส่งรายงานเวรแล้ว รอครูตรวจนะ ✓', 'ok'); dutyStudent(); }
     catch (e) { UI.toast(e.message, 'err'); btn.disabled = false; btn.textContent = 'ส่งรายงานเวร'; }
   },
 
@@ -1323,6 +1376,23 @@ const A = {
 
   /* ----- score ----- */
   scTab(t) { SCT.tab = t; PAGES.score(t); },
+  redoAsk(part) {
+    UI.open(`<div class="sheet-head"><h3>📝 ขอส่งงานเพิ่ม: ${REDO_TH[part]}</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>
+      <p class="small muted">ระบบจะแจ้งครูทาง LINE เมื่อครูอนุมัติ เธอจะส่งงาน${part === 'duty' ? 'เวรวันที่พลาด' : 'ที่ปิดไปแล้ว'}เพิ่มได้</p>
+      <label>บอกครูหน่อย (ไม่บังคับ)<textarea id="redoMsg" rows="3" maxlength="300" placeholder="เช่น วันนั้นป่วย / ลืมส่ง / อยากแก้งานให้ดีขึ้น"></textarea></label>
+      <button class="btn primary block big mt" onclick="A.redoSend('${part}',this)">ส่งคำขอถึงครู</button>`);
+  },
+  async redoSend(part, btn) {
+    btn.disabled = true;
+    try { const d = await api('redoSend', { part, message: $('#redoMsg').value }); UI.close(); bust('redoMine'); UI.toast(d.alerted ? 'ส่งคำขอแล้ว แจ้งครูทาง LINE แล้ว ✓' : 'ส่งคำขอแล้ว รอครูอนุมัติ ✓', 'ok'); route(); }
+    catch (e) { UI.toast(e.message, 'err'); btn.disabled = false; }
+  },
+  async redoDecide(id, ok) {
+    const days = ok ? ($('#rd_' + id) || {}).value || 3 : 0;
+    const note = ok ? '' : (prompt('เหตุผล (ไม่บังคับ)') || '');
+    try { await api('redoDecide', { id, approve: ok, days, note }); bust('redoList', 'dashboard'); UI.toast(ok ? `อนุมัติแล้ว เปิดให้ส่ง ${days} วัน ✓` : 'ไม่อนุมัติแล้ว', 'ok'); PAGES.redo(); }
+    catch (e) { UI.toast(e.message, 'err'); }
+  },
   ovAll(v) { OV.all = !!v; PAGES.score('overview'); },
   ovSort(k) { OV.sort = k; if (window._OVD) renderOverview(window._OVD.head, window._OVD.d); },
   async computeGrades(btn) {
