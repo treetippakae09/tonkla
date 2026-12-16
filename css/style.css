@@ -358,3 +358,14 @@ body.roster-mode .tabbar { display: none; }
 .mood.on { background: var(--teal); color: #fff; transform: translateY(-3px) scale(1.04); box-shadow: 0 5px 0 var(--line); }
 .mood-big { font-size: 2.1rem; line-height: 1; }
 .help-card.bad { border-color: var(--bad); background: color-mix(in srgb, var(--bad-bg) 45%, var(--card)); }
+
+/* ---------- แจ้งเตือนบนแถบล่าง / ออมแบบกรอกยอด / คะแนน ---------- */
+.tabbar a .tb { position: absolute; top: 2px; left: calc(50% + 6px); z-index: 2; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--bad); color: #fff; font: 600 .68rem/18px 'Mitr', sans-serif; text-align: center; border: 1.5px solid var(--card); }
+.tabbar a.on .tb { top: -20px; left: calc(50% + 12px); }
+.srow .amt { width: 96px; flex: none; min-height: 44px; padding: 6px 10px; text-align: right; font: 600 1.05rem 'Mitr', sans-serif; }
+.srow.on .amt { border-color: var(--ok); background: #fff; }
+.warn-box { background: color-mix(in srgb, #FFE9A8 55%, var(--card)); border-color: var(--line); }
+.warn-box.row { gap: 8px; align-items: center; }
+.bars .b.off { opacity: .55; }
+tr.tap { cursor: pointer; }
+tr.tap:active td { background: var(--bg2); }

@@ -54,17 +54,16 @@
       return fmt.replace('yyyy', p.year).replace('MM', p.month).replace('dd', p.day).replace('HH', p.hour).replace('mm', p.minute).replace('ss', p.second);
     }
   };
-  window.DriveApp = {
-    Access: {}, Permission: {},
-    getFolderById: () => ({
+  const folder = () => ({
+      getId: () => 'demo_folder', getFiles: () => ({ hasNext: () => false }),
       getName: () => 'demo',
       createFile(b) {
         const id = 'demo_' + Utilities.getUuid().slice(0, 8);
         imgs[id] = 'data:' + b.mime + ';base64,' + b.data; save(IKEY, imgs);
         return { getId: () => id, setSharing() {} };
       }
-    })
-  };
+    });
+  window.DriveApp = { Access: {}, Permission: {}, getFolderById: folder, createFolder: folder };
   window.UrlFetchApp = {
     fetch(url, opt) {
       const body = JSON.parse(opt.payload);
@@ -87,10 +86,11 @@
       if (n.type === 'box') return `<div style="display:flex;flex-direction:${n.layout === 'horizontal' ? 'row' : 'column'};gap:${n.layout === 'horizontal' ? 8 : 3}px;${n.backgroundColor ? 'background:' + n.backgroundColor + ';' : ''}${n.background ? `background:linear-gradient(${n.background.angle},${n.background.startColor},${n.background.endColor});` : ''}${n.flex === 1 ? 'flex:1;' : ''}${n.alignItems ? 'align-items:center;' : ''}${n.paddingAll ? 'padding:' + n.paddingAll + ';' : ''}${n.cornerRadius ? 'border-radius:' + n.cornerRadius + ';' : ''}${n.borderColor ? 'border:1px solid ' + n.borderColor + ';' : ''}${n.margin ? 'margin-top:8px;' : ''}">${(n.contents || []).map(r).join('')}</div>`;
       return '';
     };
-    const c = m.contents;
+    const one = c => `<div class="flex-preview" style="margin-bottom:12px">${c.hero ? `<img src="${e(c.hero.url)}" style="width:100%;aspect-ratio:3/1;object-fit:cover;display:block">` : r(c.header)}${r(c.body)}${c.footer ? `<div style="background:${c.footer.backgroundColor || '#fff'};padding:0 16px 16px">${r(c.footer.contents[0])}</div>` : ''}</div>`;
+    const c = m.contents, list = c.type === 'carousel' ? c.contents : [c];
     UI.open(`<div class="sheet-head"><h3>ตัวอย่างการ์ดที่ส่งไป LINE OA</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>
-      <p class="small muted" style="margin-top:0">โหมดทดลองไม่ได้ส่งจริง เมื่อเชื่อม LINE OA แล้ว จะได้รับการ์ดหน้าตาแบบนี้</p>
-      <div class="flex-preview">${c.hero ? `<img src="${e(c.hero.url)}" style="width:100%;aspect-ratio:3/1;object-fit:cover;display:block">` : r(c.header)}${r(c.body)}${c.footer ? `<div style="background:${c.footer.backgroundColor || '#fff'};padding:0 16px 16px">${r(c.footer.contents[0])}</div>` : ''}</div>`);
+      <p class="small muted" style="margin-top:0">โหมดทดลองไม่ได้ส่งจริง เมื่อเชื่อม LINE OA แล้ว จะได้รับการ์ดหน้าตาแบบนี้${list.length > 1 ? ` (${list.length} หน้า เลื่อนซ้าย-ขวาใน LINE)` : ''}</p>
+      ${list.map(one).join('')}`);
   }
 
   /* ---------- API ---------- */
@@ -119,7 +119,7 @@
     A('settingsSave', { settings: { roomName: 'ม.1/1', term: '2/2569', lineToken: 'DEMO-TOKEN', appUrl: location.href.split('#')[0].split('?')[0] } });
     const today = Utilities.formatDate(new Date(), '', 'yyyy-MM-dd');
     const dayStr = k => Utilities.formatDate(new Date(Date.now() - k * 86400000), '', 'yyyy-MM-dd');
-    [6, 5, 1].forEach((k, j) => A('savingSave', { date: dayStr(k), amount: 10, records: names.map((n, i) => ({ username: '650' + String(i + 1).padStart(2, '0'), paid: (i + j) % 4 !== 3, extra: i === 2 && j === 0 ? 20 : 0 })) }));
+    [6, 5, 1].forEach((k, j) => A('savingSave', { date: dayStr(k), amount: 10, records: names.map((n, i) => ({ username: '650' + String(i + 1).padStart(2, '0'), cash: (i + j) % 4 === 3 ? 0 : i === 2 && j === 0 ? 30 : [10, 5, 20, 10][i % 4] })) }));
     A('ledgerAdd', { entry: { type: 'expense', amount: 45, desc: 'ซื้อไม้กวาดและถุงขยะ', date: dayStr(1) } });
     const a1 = A('actSave', { activity: { kind: 'normal', title: 'ร่วมกิจกรรมเคารพธงชาติ', question: 'การเคารพธงชาติแสดงถึงความเป็นพลเมืองดีอย่างไร', points: 5, due: dayStr(-3) } }).data.activity;
     A('actSave', { activity: { kind: 'normal', title: 'เก็บขยะรอบโรงเรียน', question: 'วันนี้เก็บขยะได้กี่ชิ้น', points: 5 } });

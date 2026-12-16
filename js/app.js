@@ -3,6 +3,18 @@
 'use strict';
 
 const APPCFG = window.NPD_CONFIG || {};
+
+/* เครดิตผู้พัฒนา — ระบบแสดงเสมอ (เงื่อนไขการเผยแพร่: ห้ามลบ/แก้ชื่อผู้พัฒนา) */
+const DEV = new TextDecoder().decode(Uint8Array.from(atob('4Lie4Lix4LiS4LiZ4Liy4LmC4LiU4LiiIOC4meC4suC4h+C4quC4suC4p+C4leC4o+C4teC4l+C4tOC4nuC4nuC4siDguYHguIHguYnguKfguKvguLLguJnguLLguKEg4LiE4Lij4Li5IOC5guC4o+C4h+C5gOC4o+C4teC4ouC4meC4nuC4tOC4l+C4ouC4suC4peC4h+C4geC4o+C4k+C5jOC4nuC4tOC4l+C4ouC4suC4hOC4oQ=='), c => c.charCodeAt(0)));
+const DEV_NAME = DEV.replace(/^พัฒนาโดย /, '').replace(/ ครู .*/, ''), DEV_ORG = DEV.replace(/^.*? ครู /, 'ครู ');
+function guardCredit() {
+  const box = document.querySelector('#login .credit') || (() => { const p = document.createElement('p'); p.className = 'credit'; (document.querySelector('#loginForm') || document.body).after(p); return p; })();
+  const want = 'พัฒนาโดย ' + DEV_NAME + '\n' + DEV_ORG;
+  if (box.innerText.replace(/\s+/g, ' ').trim() !== want.replace(/\s+/g, ' ')) box.innerHTML = 'พัฒนาโดย ' + DEV_NAME + '<br>' + DEV_ORG;
+  box.style.cssText += ';display:block!important;visibility:visible!important;opacity:1!important';
+}
+document.addEventListener('DOMContentLoaded', guardCredit);
+setInterval(guardCredit, 5000);
 const DEMO = !APPCFG.API_URL || /[?&]demo=1/.test(location.search);
 const S = { token: store('npd_token'), user: null, settings: {}, students: [], smap: {}, today: '', cache: new Map(), nav: 0 };
 const DAYS = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
@@ -29,6 +41,7 @@ function thDate(s, withDay) {
   const d = new Date(+p[0], +p[1] - 1, +p[2]);
   return (withDay ? 'วัน' + ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'][d.getDay()] + 'ที่ ' : '') + (+p[2]) + ' ' + MONTHS[+p[1] - 1] + ' ' + (+p[0] + 543);
 }
+const safeName = s => String(s || '').replace(/[\\/:*?"<>|]+/g, '-');
 const timeOf = ts => String(ts || '').slice(11, 16);
 const isTeacher = () => S.user && (S.user.role === 'admin' || S.user.role === 'teacher');
 const isAdmin = () => S.user && S.user.role === 'admin';
@@ -87,7 +100,7 @@ async function load(action, data, render) {
     else UI.toast(e.message, 'err');
   }
 }
-function bust(...prefixes) { for (const k of [...S.cache.keys()]) if (prefixes.some(p => k.startsWith(p))) S.cache.delete(k); }
+function bust(...prefixes) { for (const k of [...S.cache.keys()]) if (prefixes.some(p => k.startsWith(p))) S.cache.delete(k); if (prefixes.includes('dashboard')) S.badgeAt = 0; }
 
 /* ============================== UI helpers ============================== */
 const UI = {
@@ -159,6 +172,7 @@ async function boot() {
 }
 function applyBoot(d) {
   S.user = d.user; S.settings = d.settings || {}; S.today = d.today;
+  S.badgeAt = 0; document.querySelectorAll('.tabbar .tb').forEach(e => e.remove()); // เปลี่ยนบัญชี = ล้างตัวเลขเดิม
   S.students = d.students || []; S.smap = {};
   S.students.forEach(s => { S.smap[s.username] = s; });
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
@@ -197,6 +211,7 @@ function route() {
   document.querySelectorAll('.tabbar a').forEach(a => a.classList.toggle('on', a.dataset.r === (key || 'home')));
   window.scrollTo(0, 0);
   (PAGES[p] || PAGES.home)(...args);
+  if (p && p !== 'home') refreshBadges();
 }
 window.addEventListener('hashchange', route);
 
@@ -209,7 +224,7 @@ PAGES.home = () => load('dashboard', {}, d => {
       ${tile('#/help', 'help', 'ให้คำปรึกษานักเรียน', d.helpNew ? 'รอครูติดต่อ ' + d.helpNew + ' คน' : 'ไม่มีรายการใหม่', d.helpNew || 0, !!d.helpNew)}
       ${tile('#/notes', 'note', 'โน้ตครู', d.notesOpen ? 'กำลังเก็บ ' + d.notesOpen + ' เรื่อง' : 'จดเรื่องที่ต้องเก็บ')}
       ${tile('#/saving', 'saving', 'ออมเงินวันนี้', d.savedToday ? 'บันทึกแล้ว ✓' : 'ยังไม่บันทึก', 0, !d.savedToday)}
-      ${tile('#/duty', 'duty', 'ตรวจเวร', `ส่งวันนี้ ${d.dutyToday} คน`, d.dutyPending)}
+      ${tile('#/duty', 'duty', 'ตรวจเวร', d.dutyPending ? `ยังไม่ตรวจ ${d.dutyPending} รายการ${d.dutyPendingDays > 1 ? ' (' + d.dutyPendingDays + ' วัน)' : ''}` : `ส่งวันนี้ ${d.dutyToday} คน · ตรวจครบ ✓`, d.dutyPending, !!d.dutyPending)}
       ${tile('#/review/normal', 'act', 'อนุมัติกิจกรรม', 'รอตรวจ ' + d.pendingAct + ' รายการ', d.pendingAct)}
       ${tile('#/review/special', 'special', 'อนุมัติกิจกรรมพิเศษ', 'รอตรวจ ' + d.pendingSpecial + ' รายการ', d.pendingSpecial)}
       ${tile('#/act/assembly', 'assembly', 'รายงานการเข้าแถว', d.pendingAssembly ? 'รอตรวจ ' + d.pendingAssembly + ' รายการ' : 'เปิดรายงานวันนี้', d.pendingAssembly || 0)}
@@ -219,9 +234,8 @@ PAGES.home = () => load('dashboard', {}, d => {
       ${isAdmin() ? tile('#/settings', 'settings', 'ตั้งค่าระบบ', 'คะแนน · LINE OA') : tile('#/me', 'user', 'บัญชีของฉัน', 'เปลี่ยนรหัสผ่าน')}
     </div>`;
   } else {
-    const bal = d.savingBalance;
     h += `<div class="grid2 mt">
-      <a class="card stat" href="#/saving" style="text-decoration:none;color:inherit"><div class="l">${ic('saving', 'in')} เงินออมของฉัน</div><div class="v">${baht(d.savingCash)}</div><div class="small ${bal < 0 ? '' : 'muted'}" style="${bal < 0 ? 'color:var(--bad)' : ''}">${bal > 0 ? 'ออมล่วงหน้า ' + baht(bal) : bal < 0 ? 'ค้างออม ' + baht(-bal) : 'ออมครบทุกวัน 🎉'}</div></a>
+      <a class="card stat" href="#/saving" style="text-decoration:none;color:inherit"><div class="l">${ic('saving', 'in')} เงินออมของฉัน</div><div class="v">${baht(d.savingCash)}</div><div class="small" style="${d.savingGap > 0 ? 'color:var(--bad)' : 'color:var(--ok)'}">${d.savingGap > 0 ? 'ขาดอีก ' + baht(d.savingGap) + ' จากยอดสูงสุด' : d.savingTop > 0 ? '🏆 ออมสูงสุดในห้อง' : 'ยังไม่เริ่มออม'}</div></a>
       <a class="card stat" href="#/duty" style="text-decoration:none;color:inherit"><div class="l">${ic('duty', 'in')} เวรวันนี้</div><div class="v" style="font-size:1.15rem;margin:4px 0">${d.dutyToday ? 'มีเวร' : 'ไม่มีเวร'}</div>${d.dutyToday || d.dutyStatus !== 'none' ? statusChip(d.dutyStatus) : ''}</a>
     </div>
     <a class="card help-cta mt" href="#/help">${icBadge('help')}<div class="grow"><b class="h">ต้องการครู</b><div class="small muted">วันนี้ใจเป็นยังไง? อยากปรึกษาครูกดตรงนี้ได้เลย</div></div><span class="moodrow">☀️🌤️⛅🌥️🌧️</span></a>
@@ -235,7 +249,26 @@ PAGES.home = () => load('dashboard', {}, d => {
     </div>`;
   }
   view(h);
+  tabBadges(d);
 });
+/** ตัวเลขแจ้งเตือนบนแถบเมนูล่าง (สิ่งที่ครูยังไม่ได้ตรวจ / งานที่นักเรียนยังไม่ได้ส่ง) */
+function tabBadges(d) {
+  S.badges = d; S.badgeAt = Date.now();
+  const n = d.role === 'teacher'
+    ? { duty: d.dutyPending, 'act-assembly': d.pendingAssembly, 'act-normal': d.pendingAct, 'act-special': d.pendingSpecial, saving: d.savedToday ? 0 : '!' }
+    : { duty: d.dutyToday && d.dutyStatus === 'none' ? '!' : 0, 'act-assembly': d.todoAssembly, 'act-normal': d.todoAct, 'act-special': d.todoSpecial };
+  document.querySelectorAll('.tabbar a').forEach(a => {
+    let b = $('.tb', a); const v = n[a.dataset.r];
+    if (!v) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement('span'); b.className = 'tb'; a.appendChild(b); }
+    b.textContent = v > 99 ? '99+' : v;
+  });
+}
+function refreshBadges() {
+  if (!S.user || (S.badgeAt && Date.now() - S.badgeAt < 30000)) return;
+  S.badgeAt = Date.now();
+  api('dashboard').then(d => { S.cache.set('dashboard{}', d); tabBadges(d); }).catch(() => {});
+}
 function tile(href, icon, title, sub, badge, hl) {
   return `<a class="card tile${hl ? ' hl' : ''}" href="${href}">${icBadge(icon)}<b>${title}</b><small>${sub}</small>${badge ? `<span class="badge">${badge}</span>` : ''}</a>`;
 }
@@ -251,7 +284,7 @@ PAGES.saving = (tab) => {
   if (SV.tab === 'sum') return savingSummary();
   return savingHistory();
 };
-function svTabs() { return `<div class="sec-title"><h2>${ic('saving','hi')}ระบบออมเงิน</h2></div>` + seg([['record', 'บันทึกวันนี้'], ['sum', 'ยอดรายคน'], ['hist', 'ประวัติ']].concat(isTeacher() ? [] : [['mine', 'ของฉัน']]), SV.tab, 'A.svTab'); }
+function svTabs() { return `<div class="sec-title"><h2>${ic('saving','hi')}ระบบออมเงิน</h2></div>` + seg([['record', 'บันทึกยอดออม'], ['sum', 'ยอดรายคน'], ['hist', 'ประวัติ']].concat(isTeacher() ? [] : [['mine', 'ของฉัน']]), SV.tab, 'A.svTab'); }
 
 async function savingRecord(date) {
   SV.date = date; const nav = S.nav;
@@ -259,64 +292,64 @@ async function savingRecord(date) {
   try {
     const d = await api('savingDay', { date });
     if (nav !== S.nav) return;
-    SV.day = d.day; SV.amount = d.day ? d.day.amount : (d.lastAmount || 0); SV.note = d.day ? d.day.note : '';
+    SV.day = d.day; SV.amount = d.day ? d.day.amount : (d.lastAmount || ''); SV.note = d.day ? d.day.note : '';
     SV.rows = d.rows.map(r => Object.assign({}, r));
     renderSavingRecord();
   } catch (e) { view(svTabs() + `<div class="card pad">⚠️ ${esc(e.message)}</div>`); }
 }
+/** ยอดสูงสุดของห้อง (รวมยอดที่กำลังกรอกวันนี้) */
+function svTop() { return SV.rows.reduce((m, r) => Math.max(m, r.total + num(r.cash)), 0); }
 function renderSavingRecord() {
   view(svTabs() + `
     <div class="card pad">
-      <div class="grid2">
-        <label>วันที่เก็บ<input type="date" value="${SV.date}" onchange="A.svDate(this.value)"></label>
-        <label>เก็บคนละ (บาท)<input type="number" inputmode="decimal" min="0" value="${SV.amount || ''}" placeholder="เช่น 10" oninput="A.svAmount(this.value)"></label>
-      </div>
-      <label style="margin:0">หมายเหตุ<input value="${esc(SV.note)}" placeholder="ไม่บังคับ" oninput="SV.note=this.value"></label>
-      <div class="row mt">${SV.day ? '<span class="chip info">แก้ไขรายการเดิม</span>' : '<span class="chip warn">รายการใหม่</span>'}
-        <button class="btn sm right" onclick="A.svAll(true)">✓ ติ๊กทุกคน</button><button class="btn sm" onclick="A.svAll(false)">ล้าง</button></div>
+      <label>วันที่ออม<input type="date" value="${SV.date}" onchange="A.svDate(this.value)"></label>
+      <div class="row" style="align-items:flex-end;gap:8px"><label class="grow" style="margin:0">ใส่ยอดเท่ากันให้ทุกคน (บาท)<input id="svFill" type="number" inputmode="decimal" min="0" value="${SV.amount || ''}" placeholder="เช่น 10" oninput="SV.amount=num(this.value)"></label>
+        <button class="btn sm" onclick="A.svFill(false)">เติมช่องว่าง</button><button class="btn sm ghost" onclick="A.svFill(true)">ล้าง</button></div>
+      <label class="mt" style="margin-bottom:0">หมายเหตุ<input value="${esc(SV.note)}" placeholder="ไม่บังคับ" oninput="SV.note=this.value"></label>
+      <div class="row mt">${SV.day ? '<span class="chip info">แก้ไขวันที่บันทึกแล้ว</span>' : '<span class="chip warn">วันใหม่</span>'}<span class="small muted right" id="svTopTxt"></span></div>
     </div>
-    <p class="small muted" style="margin:10px 4px">แตะชื่อเพื่อติ๊กว่าจ่ายแล้ว · ช่องขวาคือ <b>ออมเพิ่ม</b> (ยอดเกินจะยกไปวันถัดไป)</p>
+    <p class="small muted" style="margin:10px 4px">กรอก <b>จำนวนเงินที่นักเรียนออมวันนี้</b> ช่องว่าง = ไม่ได้ออม · ระบบรวมยอดสะสมให้ และเทียบกับคนที่ออมสูงสุดของห้อง</p>
     <div class="list" id="svList">${SV.rows.map((r, i) => svRow(r, i)).join('') || empty('ยังไม่มีรายชื่อนักเรียน')}</div>
     <div class="sticky-foot"><div class="sum" id="svSum"></div><button class="btn primary" onclick="A.svSave(this)">💾 บันทึก</button></div>`);
-  svSum();
+  svRefresh();
+}
+function svSub(r, top) {
+  const after = r.total + num(r.cash), gap = top - after;
+  return `สะสม <b>${baht(after)}</b>${num(r.cash) ? ` <span class="muted">(+${fx(r.cash)})</span>` : ''} · ${top > 0 && gap <= 0.001 ? '<span style="color:var(--ok)">🏆 สูงสุด</span>' : `<span style="color:var(--bad)">ขาด ${baht(gap)}</span>`}`;
 }
 function svRow(r, i) {
-  const amt = num(SV.amount), cov = r.carry >= amt && amt > 0;
-  const cash = (r.paid ? amt : 0) + num(r.extra), after = r.carry + cash - amt;
   const s = stu(r.username);
-  const sub = [];
-  if (r.carry > 0) sub.push('ยกมา ' + baht(r.carry)); else if (r.carry < 0) sub.push('<span style="color:var(--bad)">ค้าง ' + baht(-r.carry) + '</span>');
-  sub.push(after >= 0 ? (after > 0 ? '→ ยกไป ' + baht(after) : '→ ครบ') : '<span style="color:var(--bad)">→ ค้าง ' + baht(-after) + '</span>');
-  return `<div class="srow${r.paid ? ' on' : ''}${cov ? ' cov' : ''}" id="sv${i}">
-    <button class="chk" onclick="A.svToggle(${i})" aria-label="จ่าย">${!r.paid && cov ? 'ยกยอด' : '✓'}</button>
-    <div class="who" onclick="A.svToggle(${i})"><div class="t"><b>${esc(s.no)}</b> ${esc(s.firstName)} <span class="muted small">${esc(s.nickname)}</span></div><div class="s">${sub.join(' · ')}</div></div>
-    <input class="extra" type="number" inputmode="decimal" min="0" placeholder="+ออม" value="${r.extra || ''}" oninput="A.svExtra(${i},this.value)">
+  return `<div class="srow${num(r.cash) > 0 ? ' on' : ''}" id="sv${i}">
+    <div class="who"><div class="t"><b>${esc(s.no)}</b> ${esc(s.firstName)} <span class="muted small">${esc(s.nickname)}</span></div><div class="s">${svSub(r, svTop())}</div></div>
+    <input class="amt" type="number" inputmode="decimal" min="0" step="any" placeholder="฿" value="${r.cash === '' ? '' : r.cash}" oninput="A.svCash(${i},this.value)">
   </div>`;
 }
-function svSum() {
-  const amt = num(SV.amount);
-  let paid = 0, total = 0, cov = 0;
-  SV.rows.forEach(r => { if (r.paid) paid++; else if (r.carry >= amt && amt > 0) cov++; total += (r.paid ? amt : 0) + num(r.extra); });
-  const el = $('#svSum');
-  if (el) el.innerHTML = `จ่าย ${paid}/${SV.rows.length} คน${cov ? ` · ยกยอด ${cov}` : ''}<br><b>${baht(total)}</b>`;
+function svRefresh() {
+  const top = svTop();
+  SV.rows.forEach((r, i) => { const el = $('#sv' + i); if (!el) return; el.classList.toggle('on', num(r.cash) > 0); $('.s', el).innerHTML = svSub(r, top); });
+  const n = SV.rows.filter(r => num(r.cash) > 0).length, total = SV.rows.reduce((a, r) => a + num(r.cash), 0);
+  const el = $('#svSum'); if (el) el.innerHTML = `ออมวันนี้ ${n}/${SV.rows.length} คน<br><b>${baht(total)}</b>`;
+  const t = $('#svTopTxt'); if (t) t.innerHTML = top > 0 ? `🏆 ยอดสูงสุดในห้อง <b>${baht(top)}</b>` : '';
 }
 
 function savingSummary() {
-  return load('savingSummary', {}, rows => {
-    const total = rows.reduce((a, r) => a + r.cash, 0);
-    view(svTabs() + `<div class="grid2 mb"><div class="card stat"><div class="l">ยอดออมรวมทั้งห้อง</div><div class="v">${baht(total)}</div></div>
-      <div class="card stat"><div class="l">ค้างออม</div><div class="v" style="color:var(--bad)">${rows.filter(r => r.balance < 0).length} คน</div></div></div>
+  return load('savingSummary', {}, d => {
+    const rows = d.rows, total = rows.reduce((a, r) => a + r.cash, 0);
+    const tops = rows.filter(r => d.top > 0 && r.cash >= d.top - 0.001).map(r => stu(r.username).nickname || stu(r.username).firstName);
+    view(svTabs() + `<div class="grid2 mb"><div class="card stat"><div class="l">ยอดออมรวมทั้งห้อง</div><div class="v">${baht(total)}</div><div class="small muted">เก็บมาแล้ว ${d.days} วัน</div></div>
+      <div class="card stat"><div class="l">🏆 ยอดสูงสุด (เป้าของเพื่อน ๆ)</div><div class="v">${baht(d.top)}</div><div class="small muted">${esc(tops.slice(0, 3).join(', '))}${tops.length > 3 ? ' และอีก ' + (tops.length - 3) + ' คน' : ''}</div></div></div>
+      <p class="small muted" style="margin:0 4px 10px">“ขาด” คือยอดที่ยังน้อยกว่าคนที่ออมสูงสุดของห้อง ใช้คิดคะแนนส่วนออมเงิน</p>
       <div class="list">${rows.map(r => {
-        const s = stu(r.username);
+        const s = stu(r.username), pct = d.top ? Math.min(100, r.cash / d.top * 100) : 0;
         return `<div class="li tap" onclick="A.svPerson('${esc(r.username)}')"><span class="no">${esc(s.no)}</span><div class="grow"><div class="t">${esc(s.firstName)} <span class="muted small">${esc(s.nickname)}</span></div>
-          <div class="s">ออมครบ ${r.covered}/${r.days} วัน</div></div><div style="text-align:right"><b>${baht(r.cash)}</b><br>${r.balance > 0 ? `<span class="chip info">+${fx(r.balance)}</span>` : r.balance < 0 ? `<span class="chip bad">ค้าง ${fx(-r.balance)}</span>` : '<span class="chip ok">ครบ</span>'}</div></div>`;
+          <div class="prog" style="margin:4px 0"><i style="width:${pct}%"></i></div><div class="s">ออม ${r.times} ครั้ง</div></div><div style="text-align:right"><b>${baht(r.cash)}</b><br>${r.gap > 0 ? `<span class="chip bad">ขาด ${fx(r.gap)}</span>` : d.top > 0 ? '<span class="chip ok">🏆 สูงสุด</span>' : ''}</div></div>`;
       }).join('') || empty('ยังไม่มีข้อมูล')}</div>`);
   });
 }
 function savingHistory() {
   return load('savingDays', {}, days => {
     view(svTabs() + (days.length ? `<div class="list">${days.map(d => `<div class="li tap" onclick="A.svOpenDay('${d.date}')">
-      <span class="no">🗓️</span><div class="grow"><div class="t">${thDate(d.date, true)}</div><div class="s">คนละ ${baht(d.amount)} · จ่าย ${d.payers}/${d.students} คน${d.note ? ' · ' + esc(d.note) : ''}</div></div>
+      <span class="no">🗓️</span><div class="grow"><div class="t">${thDate(d.date, true)}</div><div class="s">ออม ${d.payers}/${d.students} คน${d.note ? ' · ' + esc(d.note) : ''}</div></div>
       <b>${baht(d.total)}</b>${isTeacher() ? `<button class="btn ghost sm" onclick="event.stopPropagation();A.svDelDay('${d.id}','${d.date}')">🗑️</button>` : ''}</div>`).join('')}</div>` : empty('ยังไม่มีการเก็บออม')));
   });
 }
@@ -327,10 +360,11 @@ function savingMine(username, withTabs) {
   });
 }
 function savingHistHtml(d) {
-  return `<div class="grid2 mb"><div class="card stat"><div class="l">ออมสะสม</div><div class="v">${baht(d.cash)}</div></div>
-    <div class="card stat"><div class="l">สถานะ</div><div class="v" style="font-size:1.2rem;${d.balance < 0 ? 'color:var(--bad)' : ''}">${d.balance > 0 ? 'ล่วงหน้า ' + baht(d.balance) : d.balance < 0 ? 'ค้าง ' + baht(-d.balance) : 'ครบ ✓'}</div><div class="small muted">ครบ ${d.covered}/${d.days} วัน</div></div></div>
-    <div class="list">${d.hist.map(h => `<div class="li"><span class="no">${h.covered ? '✅' : '⏳'}</span><div class="grow"><div class="t">${thDate(h.date)}</div>
-      <div class="s">ต้องออม ${baht(h.amount)}${h.extra ? ' · ออมเพิ่ม ' + baht(h.extra) : ''}${!h.paid && h.carryBefore >= h.amount && !h.extra ? ' · ใช้ยอดยกมา' : ''}</div></div><b>${baht(h.cash)}</b></div>`).join('') || empty('ยังไม่มีประวัติการออม')}</div>`;
+  const pct = d.top ? Math.min(100, d.cash / d.top * 100) : 0;
+  return `<div class="grid2 mb"><div class="card stat"><div class="l">ออมสะสม</div><div class="v">${baht(d.cash)}</div><div class="small muted">ออม ${d.times}/${d.days} วัน</div></div>
+    <div class="card stat"><div class="l">🏆 ยอดสูงสุดของห้อง</div><div class="v">${baht(d.top)}</div><div class="small" style="${d.gap > 0 ? 'color:var(--bad)' : 'color:var(--ok)'}">${d.gap > 0 ? 'ขาดอีก ' + baht(d.gap) : d.top > 0 ? 'ออมสูงสุดในห้อง 🎉' : '-'}</div></div></div>
+    <div class="card pad mb"><div class="row"><span class="small">ออมแล้ว <b>${baht(d.cash)}</b> จากยอด <b>${baht(d.top)}</b></span><b class="right">${Math.round(pct)}%</b></div><div class="prog mt"><i style="width:${pct}%"></i></div></div>
+    <div class="list">${d.hist.map(h => `<div class="li"><span class="no">${h.cash > 0 ? '🐷' : '·'}</span><div class="grow"><div class="t">${thDate(h.date, true)}</div><div class="s">${h.cash > 0 ? 'ออม' : 'ไม่ได้ออม'}</div></div><b>${h.cash > 0 ? baht(h.cash) : '-'}</b></div>`).join('') || empty('ยังไม่มีประวัติการออม')}</div>`;
 }
 
 /* ============================== รายรับ-รายจ่าย ============================== */
@@ -351,25 +385,27 @@ PAGES.ledger = () => {
 };
 
 /* ============================== เวร ============================== */
-const DT = { date: '', rows: [] };
+const DT = { date: '', rows: [], pend: [] };
 PAGES.duty = (date) => isTeacher() ? dutyTeacher(/^\d{4}-\d{2}-\d{2}$/.test(date || '') ? date : DT.date || S.today) : dutyStudent();
 
 async function dutyTeacher(date) {
   DT.date = date; const nav = S.nav;
   const key = 'dutyList' + JSON.stringify({ date });
   const hit = S.cache.get(key);
-  if (hit) { DT.rows = hit.rows; renderDuty(); } else skeleton();
+  if (hit) { DT.rows = hit.rows; DT.pend = hit.pendingDates || []; renderDuty(); } else skeleton();
   try {
     const d = await api('dutyList', { date });
     S.cache.set(key, d);
-    if (nav === S.nav) { DT.rows = d.rows; renderDuty(); }
+    if (nav === S.nav) { DT.rows = d.rows; DT.pend = d.pendingDates || []; renderDuty(); }
   } catch (e) { UI.toast(e.message, 'err'); }
 }
 function renderDuty() {
   const withImg = DT.rows.filter(r => r.fileId), noImg = DT.rows.filter(r => !r.fileId);
   const c = st => DT.rows.filter(r => r.status === st).length;
   const pend = withImg.filter(r => r.status === 'pending').length;
+  const other = (DT.pend || []).filter(p => p.date !== DT.date);
   view(`<div class="sec-title"><h2>${ic('duty','hi')}ตรวจเวรประจำวัน</h2>${isAdmin() ? `<a class="btn sm sea" href="#/roster">${ic('roster', 'in')} จัดเวร</a>` : ''}</div>
+    ${other.length ? `<div class="card pad warn-box mb"><b>🔔 ยังไม่ได้ตรวจเวรวันอื่น ${other.reduce((a, p) => a + p.n, 0)} รายการ</b><div class="row wrap" style="margin-top:8px">${other.map(p => `<button class="btn sm warn" onclick="A.dutyDate('${p.date}')">${thDate(p.date)} · ${p.n} คน</button>`).join('')}</div></div>` : ''}
     <div class="card pad"><label style="margin:0">วันที่<input type="date" value="${DT.date}" onchange="A.dutyDate(this.value)"></label>
     <div class="row wrap mt"><span class="chip warn">รอตรวจ ${c('pending')}</span><span class="chip ok">สะอาด ${c('clean')}</span><span class="chip bad">ไม่สะอาด ${c('dirty')}</span><span class="chip">ยังไม่ส่ง ${c('none')}</span></div>
     ${pend ? `<button class="btn ok block big mt" onclick="A.dutyAllClean()">✓ สะอาดทั้งหมด (${pend} คนที่รอตรวจ)</button>` : ''}
@@ -527,37 +563,97 @@ function actStudentCard(a, kind) {
 }
 
 /* ============================== คะแนนและเกรด ============================== */
-let SC = null;
-PAGES.score = () => {
-  if (!isTeacher()) return load('scoreCompute', {}, d => {
-    const r = d.rows[0];
-    if (!r) return view(empty('ยังไม่มีข้อมูลคะแนน'));
-    const W = d.weights, part = (icon, l, v, w, sub) => `<div class="b"><div class="row">${icBadge(icon, 'sm')}<span>${l}</span><b class="right">${fx(v)}/${fx(w)}</b></div><div class="prog"><i style="width:${w ? Math.min(100, v / w * 100) : 0}%"></i></div><div class="small muted">${sub}</div></div>`;
-    view(`<div class="sec-title"><h2>${ic('score','hi')}คะแนนของฉัน</h2></div>
-      <div class="card pad center"><div class="small muted">คะแนนรวม</div><div class="big-grade">${fx(r.total)}<span style="font-size:1.2rem" class="muted">/${fx(d.wsum)}</span></div><div class="mt">เกรด <span class="grade ${gradeCls(r.grade)}">${esc(r.grade)}</span></div></div>
-      <div class="card pad mt bars">
-        ${part('saving', 'ออมเงิน', r.saving, W.saving, `ออมครบ ${r.detail.savingCovered}/${r.detail.savingDays} วัน`)}
-        ${part('duty', 'ทำเวร', r.duty, W.duty, `สะอาด ${r.detail.dutyClean}/${d.targets.duty} ครั้ง`)}
-        ${part('act', 'กิจกรรม', r.act, W.act, `ได้ ${fx(r.detail.actEarned)}/${fx(d.targets.act)} คะแนน`)}
-        ${part('assembly', 'เข้าแถว', r.assembly, W.assembly, `ได้ ${fx(r.detail.assemblyEarned)}/${fx(d.targets.assembly)} คะแนน`)}
-        ${part('special', 'กิจกรรมพิเศษ', r.special, W.special, `ได้ ${fx(r.detail.specialEarned)}/${fx(d.targets.special)} คะแนน`)}
-      </div>`);
-  });
-  view(`<div class="sec-title"><h2>${ic('score','hi')}คะแนนและเกรด</h2>${isAdmin() ? `<a class="btn sm ghost" href="#/settings">${ic('settings', 'in')} ตั้งค่า</a>` : ''}</div>
-    <div class="card pad"><p class="small muted" style="margin-top:0">ระบบรวมคะแนนจาก ออมเงิน · ทำเวร · กิจกรรม · กิจกรรมพิเศษ ตามสัดส่วนที่ครูแอดมินตั้งไว้ แล้วตัดเกรดอัตโนมัติ</p>
-    <button class="btn primary block big" onclick="A.computeGrades(this)">🧮 คำนวณคะแนนและตัดเกรด</button></div><div id="scoreOut" class="mt"></div>`);
+let SC = null, RG = null;
+const SCT = { tab: 'now' };
+const PART_LIST = [['saving', 'saving', 'ออมเงิน'], ['duty', 'duty', 'ทำเวร'], ['assembly', 'assembly', 'เข้าแถว'], ['act', 'act', 'กิจกรรม'], ['special', 'special', 'กิจกรรมพิเศษ']];
+
+/** รายละเอียดคะแนนแต่ละส่วน: ทำไปกี่ครั้ง ได้กี่คะแนน (ใช้ทั้งนักเรียนและครู) */
+function scoreParts(r, d) {
+  const W = d.weights, t = d.targets, x = r.detail;
+  const sub = {
+    saving: `ออมแล้ว <b>${baht(x.savingCash)}</b> จากยอดสูงสุด ${baht(x.savingTop)}`,
+    duty: `ส่งรายงานเวร <b>${x.dutySent}</b> ครั้ง · สะอาด <b>${x.dutyClean}</b>/${t.duty} ครั้ง`,
+    assembly: `สรุปเข้าแถว <b>${x.assemblySent}</b>/${t.assemblyN} ครั้ง · ผ่าน ${x.assemblyOk} · ได้ ${fx(x.assemblyEarned)}/${fx(t.assembly)}`,
+    act: `ส่งกิจกรรม <b>${x.actSent}</b>/${t.actN} งาน · ผ่าน ${x.actOk} · ได้ ${fx(x.actEarned)}/${fx(t.act)}`,
+    special: `ส่ง <b>${x.specialSent}</b>/${t.specialN} งาน · ผ่าน ${x.specialOk} · ได้ ${fx(x.specialEarned)}/${fx(t.special)}`
+  };
+  let weak = null;
+  PART_LIST.forEach(([k]) => { if (d.active[k] && W[k] && (!weak || r[k] / W[k] < r[weak] / W[weak])) weak = k; });
+  return `<div class="card pad bars">${PART_LIST.map(([k, icn, l]) => {
+      const on = d.active[k], v = r[k], w = W[k];
+      return `<div class="b${on ? '' : ' off'}"><div class="row">${icBadge(icn, 'sm')}<span>${l}</span><b class="right">${on ? fx(v) + '/' + fx(w) : '—'}</b></div>
+        <div class="prog"><i style="width:${on && w ? Math.min(100, v / w * 100) : 0}%"></i></div><div class="small muted">${on ? sub[k] : 'ยังไม่มีข้อมูลส่วนนี้ (ไม่นำมาคิด)'}</div></div>`;
+    }).join('')}</div>
+    ${weak && r[weak] < W[weak] ? `<div class="card pad mt warn-box small">💡 ส่วนที่ควรเก็บคะแนนเพิ่ม: <b>${PART_LIST.find(p => p[0] === weak)[2]}</b> (${fx(r[weak])}/${fx(W[weak])})</div>` : ''}`;
+}
+function sinceNote(d) { return d.from ? `<div class="small muted center" style="margin-top:6px">🔒 นับเฉพาะข้อมูลหลังวันที่ ${thDate(d.from)}</div>` : ''; }
+
+PAGES.score = (tab) => {
+  if (!isTeacher()) return scoreStudent();
+  SCT.tab = tab || SCT.tab;
+  const head = `<div class="sec-title"><h2>${ic('score','hi')}คะแนนและเกรด</h2>${isAdmin() ? `<a class="btn sm ghost" href="#/settings">${ic('settings', 'in')} ตั้งค่า</a>` : ''}</div>`
+    + seg([['now', 'คะแนนสะสม'], ['rounds', 'รอบคะแนน & เกรด']], SCT.tab, 'A.scTab');
+  if (SCT.tab === 'rounds') return roundsTeacher(head);
+  view(head + `<div class="card pad"><p class="small muted" style="margin-top:0">รวมคะแนนจาก ออมเงิน · ทำเวร · เข้าแถว · กิจกรรม · กิจกรรมพิเศษ ตามสัดส่วนที่ตั้งไว้ ส่วนที่ยังไม่มีข้อมูลจะไม่นำมาคิด</p>
+    <button class="btn primary block big" onclick="A.computeGrades(this)">🧮 คำนวณคะแนนสะสม</button></div><div id="scoreOut" class="mt"></div>`);
   if (SC) renderScore();
 };
+
+function scoreStudent() {
+  return load('scoreCompute', {}, d => load('roundsGet', {}, g => {
+    const r = d.rows[0], gr = g.rows[0];
+    if (!r) return view(empty('ยังไม่มีข้อมูลคะแนน'));
+    const anyRound = g.rounds.some(c => gr && gr.rounds[c.key]);
+    view(`<div class="sec-title"><h2>${ic('score','hi')}คะแนนของฉัน</h2></div>
+      ${anyRound ? `<div class="card pad"><h3 class="mb">📑 คะแนนแต่ละรอบ</h3>
+        ${g.rounds.map(c => { const x = gr.rounds[c.key]; return `<div class="row" style="padding:6px 0;border-bottom:1px dashed var(--soft)"><span class="grow">${esc(c.name)}${x && x.parts ? `<div class="small muted">${PART_LIST.filter(p => x.parts[p[0]] !== undefined).map(p => p[2] + ' ' + fx(x.parts[p[0]])).join(' · ')}</div>` : ''}</span><b>${x ? fx(x.score) : '<span class="muted">รอครู</span>'}</b><span class="muted small">/${c.max}</span></div>`; }).join('')}
+        <div class="row mt"><b class="grow">รวม</b><b style="font-size:1.3rem">${fx(gr.total)}</b><span class="muted small">/${g.maxSum}</span>${gr.complete ? `<span class="small" style="margin-left:10px">เกรด</span><span class="grade ${gradeCls(gr.grade)}" style="margin-left:4px">${esc(gr.grade)}</span>` : ''}</div></div>` : ''}
+      <div class="sec-title"><h3>📈 คะแนนสะสม${g.since ? 'รอบปัจจุบัน' : ''}</h3></div>
+      <div class="card pad center"><div class="small muted">คะแนนสะสมตอนนี้</div><div class="big-grade">${fx(r.total)}<span style="font-size:1.2rem" class="muted">/${fx(d.wsum)}</span></div><div class="small muted">คิดเป็น ${fx(r.pct)}%</div>${sinceNote(d)}</div>
+      <div class="mt">${scoreParts(r, d)}</div>`);
+  }));
+}
+
 function gradeCls(g) { return +g === 0 ? 'g0' : +g < 2 ? 'g1' : ''; }
 function renderScore() {
   const d = SC, W = d.weights, out = $('#scoreOut');
   if (!out) return;
+  const col = k => d.active[k] ? fx(W[k]) : '–';
+  out.innerHTML = `${d.from ? `<div class="card pad mb warn-box small row">🔒 นับเฉพาะข้อมูลหลังวันที่ <b>${thDate(d.from)}</b> (ข้อมูลก่อนหน้าคิดในรอบที่แล้ว)<button class="btn sm right" onclick="A.scUnlock()">ปลดล็อก</button></div>` : ''}
+    <div class="row wrap mb"><button class="btn sm ok" onclick="A.exportXlsx()">📊 Excel</button><button class="btn sm bad" onclick="A.exportPdf(this)">📄 PDF</button><button class="btn sm line" onclick="A.scAnnounce('current',this)">📣 ประกาศใน LINE</button><span class="small muted right">คำนวณ ${timeOf(d.at)} น.</span></div>
+    <p class="small muted" style="margin:0 4px 8px">แตะชื่อเพื่อดูว่าแต่ละคนพลาดส่วนไหน</p>
+    <div class="tbl-wrap"><table><thead><tr><th>เลขที่</th><th class="l">ชื่อ</th><th>ออม<br>${col('saving')}</th><th>เวร<br>${col('duty')}</th><th>เข้าแถว<br>${col('assembly')}</th><th>กิจกรรม<br>${col('act')}</th><th>พิเศษ<br>${col('special')}</th><th>รวม<br>${fx(d.wsum)}</th><th>%</th></tr></thead>
+    <tbody>${d.rows.map((r, i) => `<tr class="tap" onclick="A.scPerson(${i})"><td>${esc(r.no)}</td><td class="l">${esc(r.firstName)}</td>${PART_LIST.map(([k]) => `<td>${d.active[k] ? fx(r[k]) : '–'}</td>`).join('')}<td><b>${fx(r.total)}</b></td><td>${fx(r.pct)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+/* ----- รอบคะแนน (ครู) ----- */
+function roundsTeacher(head) {
+  return load('roundsGet', {}, g => { RG = g; renderRounds(head); });
+}
+function renderRounds(head) {
+  const g = RG, calcs = g.rounds.filter(c => c.type === 'calc');
+  const card = c => {
+    const m = g.meta[c.key], n = g.rows.filter(r => r.rounds[c.key]).length;
+    const status = m ? `<span class="chip ok">บันทึกแล้ว ${n} คน</span> <span class="small muted">${thDate(m.at.slice(0, 10))} ${timeOf(m.at)} น.${m.to ? ' · ข้อมูล' + (m.from ? 'หลัง ' + thDate(m.from) + ' ' : '') + 'ถึง ' + thDate(m.to) : ''}</span>` : '<span class="chip warn">ยังไม่ได้บันทึก</span>';
+    const tools = m ? `<button class="btn sm line" onclick="A.scAnnounce('${c.key}',this)">📣 ประกาศ</button><button class="btn sm ghost" onclick="A.rdClear('${c.key}')">🗑️ ล้าง</button>` : '';
+    if (c.type === 'manual') return `<div class="card pad mb"><div class="row"><h3 class="grow">✏️ ${esc(c.name)}</h3><span class="chip">เต็ม ${c.max}</span></div><div class="mt">${status}</div>
+      <p class="small muted">ครูกรอกคะแนนเอง</p><div class="row wrap"><button class="btn sm primary" onclick="A.rdManual('${c.key}')">✏️ กรอกคะแนน</button>${tools}</div></div>`;
+    const first = calcs[0] === c, defFrom = m ? (m.from || '') : (first ? '' : g.since), defTo = m && m.to ? m.to : S.today;
+    return `<div class="card pad mb"><div class="row"><h3 class="grow">🧮 ${esc(c.name)}</h3><span class="chip">เต็ม ${c.max}</span></div><div class="mt">${status}</div>
+      <p class="small muted">นำคะแนนสะสมทุกส่วนในช่วงวันที่ มาเฉลี่ยให้เต็ม ${c.max} คะแนน</p>
+      <div class="grid2"><label>นับหลังวันที่ <span class="small">(ว่าง = ตั้งแต่แรก)</span><input type="date" id="rf_${c.key}" value="${defFrom}"></label><label>ถึงวันที่<input type="date" id="rt_${c.key}" value="${defTo}"></label></div>
+      <label class="row" style="color:var(--text);margin:4px 0 10px"><input type="checkbox" id="rl_${c.key}" ${m ? (m.lock ? 'checked' : '') : (first ? 'checked' : '')}> 🔒 ต่อไปไม่นำข้อมูลที่คิดในรอบนี้มาคิดอีก</label>
+      <div class="row wrap"><button class="btn sm primary" onclick="A.rdCalc('${c.key}',this)">🧮 ${m ? 'คำนวณใหม่' : 'คำนวณและบันทึก'} (เต็ม ${c.max})</button>${tools}</div></div>`;
+  };
   const dist = {};
-  d.rows.forEach(r => { dist[r.grade] = (dist[r.grade] || 0) + 1; });
-  out.innerHTML = `<div class="row wrap mb"><button class="btn sm ok" onclick="A.exportXlsx()">📊 ส่งออก Excel</button><button class="btn sm bad" onclick="A.exportPdf(this)">📄 ส่งออก PDF</button><span class="small muted right">คำนวณเมื่อ ${timeOf(d.at)} น.</span></div>
-    <div class="row wrap mb">${d.scale.map(([, g]) => `<span class="chip">${g}: ${dist[g] || 0} คน</span>`).join('')}</div>
-    <div class="tbl-wrap"><table><thead><tr><th>เลขที่</th><th class="l">ชื่อ</th><th>ออม<br>${fx(W.saving)}</th><th>เวร<br>${fx(W.duty)}</th><th>เข้าแถว<br>${fx(W.assembly)}</th><th>กิจกรรม<br>${fx(W.act)}</th><th>พิเศษ<br>${fx(W.special)}</th><th>รวม<br>${fx(d.wsum)}</th><th>เกรด</th></tr></thead>
-    <tbody>${d.rows.map(r => `<tr><td>${esc(r.no)}</td><td class="l">${esc(r.firstName)}</td><td>${fx(r.saving)}</td><td>${fx(r.duty)}</td><td>${fx(r.assembly)}</td><td>${fx(r.act)}</td><td>${fx(r.special)}</td><td><b>${fx(r.total)}</b></td><td><span class="grade ${gradeCls(r.grade)}">${esc(r.grade)}</span></td></tr>`).join('')}</tbody></table></div>`;
+  g.rows.forEach(r => { if (r.complete) dist[r.grade] = (dist[r.grade] || 0) + 1; });
+  view(head + `${g.since ? `<div class="card pad mb warn-box small row">🔒 ตอนนี้คะแนนสะสมนับเฉพาะข้อมูลหลังวันที่ <b>${thDate(g.since)}</b><button class="btn sm right" onclick="A.scUnlock()">ปลดล็อก</button></div>` : ''}
+    ${g.rounds.map(card).join('')}
+    <div class="sec-title"><h3>📋 สรุปคะแนนรวม (${g.maxSum}) และเกรด</h3></div>
+    <div class="row wrap mb"><button class="btn sm ok" onclick="A.exportRounds()">📊 ส่งออก Excel</button><button class="btn sm line" onclick="A.scAnnounce('total',this)">📣 ประกาศคะแนนรวม</button></div>
+    ${Object.keys(dist).length ? `<div class="row wrap mb">${g.scale.map(([, gd]) => `<span class="chip">${gd}: ${dist[gd] || 0} คน</span>`).join('')}</div>` : ''}
+    <div class="tbl-wrap"><table><thead><tr><th>เลขที่</th><th class="l">ชื่อ</th>${g.rounds.map(c => `<th>${esc(c.name.replace('คะแนนเก็บ', 'เก็บ'))}<br>${c.max}</th>`).join('')}<th>รวม<br>${g.maxSum}</th><th>เกรด</th></tr></thead>
+    <tbody>${g.rows.map(r => `<tr><td>${esc(r.no)}</td><td class="l">${esc(r.firstName)}</td>${g.rounds.map(c => `<td>${r.rounds[c.key] ? fx(r.rounds[c.key].score) : '–'}</td>`).join('')}<td><b>${fx(r.total)}</b></td><td>${r.complete ? `<span class="grade ${gradeCls(r.grade)}">${esc(r.grade)}</span>` : '<span class="small muted">รอ</span>'}</td></tr>`).join('')}</tbody></table></div>`);
 }
 
 /* ============================== นักเรียน & ครู ============================== */
@@ -724,6 +820,8 @@ PAGES.settings = () => {
   if (!isAdmin()) return PAGES.home();
   return load('settingsGet', {}, s => {
     let scale = []; try { scale = JSON.parse(s.gradeScale); } catch (e) {}
+    let rounds = []; try { rounds = JSON.parse(s.rounds) || []; } catch (e) {}
+    S.roundsCfg = rounds;
     const groups = String(s.detectedGroups || '').split(',').filter(Boolean);
     view(`<div class="sec-title"><h2>${ic('settings','hi')}ตั้งค่าระบบ</h2></div>
     <form id="setForm" onsubmit="A.saveSettings(event)">
@@ -737,9 +835,12 @@ PAGES.settings = () => {
         <label>🚩 เข้าแถว<input name="w_assembly" type="number" inputmode="decimal" value="${esc(s.w_assembly)}"></label><label>📌 กิจกรรม<input name="w_act" type="number" inputmode="decimal" value="${esc(s.w_act)}"></label>
         <label>⭐ กิจกรรมพิเศษ<input name="w_special" type="number" inputmode="decimal" value="${esc(s.w_special)}"></label><div id="wSum" class="wsum"></div></div>
         <div class="grid2"><label>เวรสะอาดกี่ครั้งได้เต็ม<input name="t_duty" type="number" inputmode="numeric" value="${esc(s.t_duty)}"></label><label>กิจกรรมพิเศษกี่คะแนนได้เต็ม <span class="small">(0=รวมทุกกิจกรรม)</span><input name="t_special" type="number" inputmode="numeric" value="${esc(s.t_special)}"></label></div>
-        <p class="small muted" style="margin:0">ออมเงิน = สัดส่วนวันที่ออมครบ · เข้าแถว/กิจกรรม = คะแนนที่ได้ ÷ คะแนนรวมทุกครั้ง</p>
+        <p class="small muted" style="margin:0">ออมเงิน = ยอดออมเทียบคนที่ออมสูงสุดของห้อง · เข้าแถว/กิจกรรม = คะแนนที่ได้ ÷ คะแนนรวมทุกครั้ง · ส่วนที่ยังไม่มีข้อมูลจะไม่นำมาคิด</p>
         <h3 class="mt mb">📊 เกณฑ์ตัดเกรด (ร้อยละขั้นต่ำ)</h3>
         <div class="grid2" style="grid-template-columns:repeat(4,1fr)">${scale.map(([m, g], i) => `<label>เกรด ${esc(g)}<input data-g="${esc(g)}" name="gs${i}" type="number" inputmode="decimal" value="${m}"></label>`).join('')}</div>
+        <h3 class="mt mb">📑 รอบคะแนน (รวมกันเป็นคะแนนเต็มที่ใช้ตัดเกรด)</h3>
+        ${rounds.map((c, i) => `<div class="grid2" style="grid-template-columns:1fr 90px"><label>${c.type === 'manual' ? '✏️ ครูกรอกเอง' : '🧮 ระบบคำนวณ'}<input data-rk="${i}" value="${esc(c.name)}"></label><label>คะแนนเต็ม<input data-rm="${i}" type="number" inputmode="decimal" value="${c.max}"></label></div>`).join('')}
+        <p class="small muted" style="margin:0">รวม ${rounds.reduce((a, c) => a + num(c.max), 0)} คะแนน · เกรดคิดจากร้อยละของคะแนนรวมทุกรอบ</p>
       </div>
       <div class="card pad"><h3 class="mb">💬 LINE OA</h3>
         <label>Channel Access Token ${s.lineTokenSet ? '<span class="chip ok">ตั้งค่าแล้ว</span>' : '<span class="chip warn">ยังไม่ตั้ง</span>'}<input name="lineToken" placeholder="${s.lineTokenSet ? esc(s.lineToken) + ' (เว้นว่าง=ใช้ค่าเดิม)' : 'วาง Channel access token (long-lived)'}" autocomplete="off"></label>
@@ -906,7 +1007,7 @@ PAGES.me = () => {
     <button class="btn bad block mt" onclick="A.logout()">${ic('logout', 'in')} ออกจากระบบ</button>
     <div class="card pad mt center"><img src="assets/logo-512.png" alt="" style="width:72px"><h3>น้องพลเมืองดี</h3>
       <p class="small muted" style="margin:4px 0 0">ระบบบันทึกคะแนนรายวิชาหน้าที่พลเมือง<br>${esc(S.settings.schoolName || '')}</p>
-      <p class="small" style="margin:10px 0 0">พัฒนาโดย <b>นางสาวตรีทิพพา แก้วหานาม</b><br>ครู โรงเรียนพิทยาลงกรณ์พิทยาคม</p></div>`);
+      <p class="small" style="margin:10px 0 0">พัฒนาโดย <b>${esc(DEV_NAME)}</b><br>${esc(DEV_ORG)}</p></div>`);
 };
 
 /* ============================== actions ============================== */
@@ -925,19 +1026,16 @@ const A = {
   svTab(t) { SV.tab = t; PAGES.saving(t); },
   svDate(v) { if (v) savingRecord(v); },
   svOpenDay(date) { SV.tab = 'record'; savingRecord(date); },
-  svAmount(v) { SV.amount = num(v); $('#svList').innerHTML = SV.rows.map((r, i) => svRow(r, i)).join(''); svSum(); },
-  svToggle(i) { const r = SV.rows[i]; r.paid = !r.paid; $('#sv' + i).outerHTML = svRow(r, i); svSum(); },
-  svExtra(i, v) {
-    SV.rows[i].extra = Math.max(0, num(v));
-    const el = $('#sv' + i), tmp = document.createElement('div'); tmp.innerHTML = svRow(SV.rows[i], i);
-    $('.s', el).innerHTML = $('.s', tmp).innerHTML; svSum();
+  svCash(i, v) { SV.rows[i].cash = v === '' ? '' : Math.max(0, num(v)); svRefresh(); },
+  svFill(clear) {
+    if (!clear && !(num(SV.amount) > 0)) return UI.toast('กรอกยอดที่จะใส่ให้ทุกคนก่อน', 'err');
+    SV.rows.forEach(r => { if (clear) r.cash = ''; else if (r.cash === '' || !num(r.cash)) r.cash = num(SV.amount); });
+    $('#svList').innerHTML = SV.rows.map((r, i) => svRow(r, i)).join(''); svRefresh();
   },
-  svAll(on) { const amt = num(SV.amount); SV.rows.forEach(r => { r.paid = on ? !(r.carry >= amt && amt > 0) : false; }); $('#svList').innerHTML = SV.rows.map((r, i) => svRow(r, i)).join(''); svSum(); },
   async svSave(btn) {
-    if (!(SV.amount >= 0)) return UI.toast('กรอกยอดเก็บ', 'err');
     btn.disabled = true;
     try {
-      const d = await api('savingSave', { date: SV.date, amount: SV.amount, note: SV.note, records: SV.rows.map(r => ({ username: r.username, paid: r.paid, extra: num(r.extra) })) });
+      const d = await api('savingSave', { date: SV.date, amount: num(SV.amount), note: SV.note, records: SV.rows.map(r => ({ username: r.username, cash: num(r.cash) })) });
       bust('savingDays', 'savingSummary', 'savingMy', 'ledgerList', 'dashboard', 'scoreCompute');
       UI.toast(`บันทึกการออม ${thDate(SV.date)} แล้ว ✓`, 'ok');
       SV.day = SV.day || { id: d.dayId };
@@ -1132,22 +1230,97 @@ const A = {
   },
 
   /* ----- score ----- */
+  scTab(t) { SCT.tab = t; PAGES.score(t); },
   async computeGrades(btn) {
     btn.disabled = true;
-    try { SC = await api('scoreCompute'); renderScore(); UI.toast('ตัดเกรดเรียบร้อย ✓', 'ok'); } catch (e) { UI.toast(e.message, 'err'); }
+    try { SC = await api('scoreCompute'); renderScore(); UI.toast('คำนวณคะแนนสะสมแล้ว ✓', 'ok'); } catch (e) { UI.toast(e.message, 'err'); }
     btn.disabled = false;
+  },
+  scPerson(i) {
+    const r = SC.rows[i];
+    UI.open(`<div class="sheet-head"><h3>${stuLine(r.username)}</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>
+      <div class="card pad center mb"><div class="big-grade">${fx(r.total)}<span style="font-size:1.1rem" class="muted">/${fx(SC.wsum)}</span></div><div class="small muted">คิดเป็น ${fx(r.pct)}%</div>${sinceNote(SC)}</div>${scoreParts(r, SC)}`);
+  },
+  async scUnlock() {
+    if (!UI.confirm('ปลดล็อก แล้วกลับไปนับคะแนนสะสมจากข้อมูลทั้งหมด?')) return;
+    try { await api('scoreLock', { since: '' }); bust('scoreCompute', 'roundsGet'); SC = null; UI.toast('ปลดล็อกแล้ว'); PAGES.score(); } catch (e) { UI.toast(e.message, 'err'); }
+  },
+  async scAnnounce(mode, btn) {
+    const name = mode === 'current' ? 'คะแนนสะสมตอนนี้' : mode === 'total' ? 'คะแนนรวมและเกรด' : (RG.rounds.find(c => c.key === mode) || {}).name;
+    if (!UI.confirm(`ส่งการ์ด “${name}” ของนักเรียนทุกคนเข้ากลุ่ม LINE?\n(แสดง เลขที่ ชื่อเล่น คะแนน และคะแนนแต่ละส่วน)`)) return;
+    btn.disabled = true;
+    try { const d = await api('scoreAnnounce', { mode }); UI.toast(`ส่งคะแนน ${d.sent} คนเข้า LINE แล้ว ✓`, 'ok'); } catch (e) { UI.toast(e.message, 'err'); }
+    btn.disabled = false;
+  },
+  async rdCalc(key, btn) {
+    const c = RG.rounds.find(x => x.key === key), from = $('#rf_' + key).value, to = $('#rt_' + key).value, lock = $('#rl_' + key).checked;
+    if (!to) return UI.toast('เลือกวันที่สิ้นสุด', 'err');
+    if (!UI.confirm(`คำนวณ “${c.name}” เต็ม ${c.max} คะแนน\nข้อมูล${from ? 'หลัง ' + thDate(from) + ' ' : 'ตั้งแต่แรก '}ถึง ${thDate(to)}${lock ? '\n🔒 และล็อก: ต่อไปไม่นำข้อมูลถึง ' + thDate(to) + ' มาคิดอีก' : ''}`)) return;
+    btn.disabled = true;
+    try { const d = await api('roundCalc', { round: key, from, to, lock }); bust('roundsGet', 'scoreCompute'); SC = null; UI.toast(`บันทึก${c.name} ${d.saved} คนแล้ว ✓`, 'ok'); PAGES.score('rounds'); }
+    catch (e) { UI.toast(e.message, 'err'); btn.disabled = false; }
+  },
+  rdManual(key) {
+    const c = RG.rounds.find(x => x.key === key);
+    UI.open(`<div class="sheet-head"><h3>✏️ ${esc(c.name)} (เต็ม ${c.max})</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>
+      <form onsubmit="A.rdManualSave(event,'${key}')"><div class="list">${RG.rows.map(r => `<div class="srow"><div class="who"><div class="t"><b>${esc(r.no)}</b> ${esc(r.firstName)} <span class="muted small">${esc(r.nickname)}</span></div></div>
+        <input class="amt" type="number" inputmode="decimal" min="0" max="${c.max}" step="any" name="${esc(r.username)}" value="${r.rounds[key] ? r.rounds[key].score : ''}" placeholder="/${c.max}"></div>`).join('')}</div>
+      <button class="btn primary block big mt">💾 บันทึกคะแนน</button></form>`);
+  },
+  async rdManualSave(e, key) {
+    e.preventDefault();
+    const scores = [...e.target.querySelectorAll('input')].map(i => ({ username: i.name, score: i.value.trim() }));
+    try { const d = await api('roundManual', { round: key, scores }); UI.close(); bust('roundsGet'); UI.toast(`บันทึกคะแนน ${d.saved} คนแล้ว ✓`, 'ok'); PAGES.score('rounds'); } catch (err) { UI.toast(err.message, 'err'); }
+  },
+  async rdClear(key) {
+    const c = RG.rounds.find(x => x.key === key);
+    if (!UI.confirm(`ล้างคะแนน “${c.name}” ของทุกคน?`)) return;
+    try { await api('roundClear', { round: key }); bust('roundsGet'); UI.toast('ล้างแล้ว'); PAGES.score('rounds'); } catch (e) { UI.toast(e.message, 'err'); }
+  },
+  async _xlsx() { await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'); },
+  _detailSheet(d) {
+    const W = d.weights, t = d.targets;
+    const aoa = [[`คะแนนสะสม${d.from ? ' (ข้อมูลหลังวันที่ ' + thDate(d.from) + ')' : ''}`], [],
+      ['เลขที่', 'ชื่อ-นามสกุล', 'ชื่อเล่น', `ออมเงิน (${d.active.saving ? W.saving : '-'})`, 'ยอดออม (บาท)', 'ยอดสูงสุดห้อง', `ทำเวร (${d.active.duty ? W.duty : '-'})`, 'ส่งรายงานเวร (ครั้ง)', `เวรสะอาด (เป้า ${t.duty})`,
+        `เข้าแถว (${d.active.assembly ? W.assembly : '-'})`, `ส่งสรุปเข้าแถว (จาก ${t.assemblyN})`, `กิจกรรม (${d.active.act ? W.act : '-'})`, `ส่งกิจกรรม (จาก ${t.actN})`,
+        `กิจกรรมพิเศษ (${d.active.special ? W.special : '-'})`, `ส่งกิจกรรมพิเศษ (จาก ${t.specialN})`, `รวม (${d.wsum})`, 'ร้อยละ']];
+    d.rows.forEach(r => { const x = r.detail; aoa.push([num(r.no) || r.no, r.firstName, r.nickname, r.saving, x.savingCash, x.savingTop, r.duty, x.dutySent, x.dutyClean, r.assembly, x.assemblySent, r.act, x.actSent, r.special, x.specialSent, r.total, r.pct]); });
+    const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 7 }, { wch: 26 }, { wch: 9 }].concat(Array(14).fill({ wch: 13 })); return ws;
   },
   async exportXlsx() {
     try {
-      await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
-      const d = SC, W = d.weights, st = S.settings;
-      const aoa = [['สรุปคะแนนรายวิชาหน้าที่พลเมือง'], [`${st.schoolName || ''} ${st.roomName || ''} ${st.term ? 'ภาคเรียน ' + st.term : ''}`], [],
-        ['เลขที่', 'ชื่อ-นามสกุล', 'ชื่อเล่น', `ออมเงิน (${W.saving})`, `ทำเวร (${W.duty})`, `เข้าแถว (${W.assembly})`, `กิจกรรม (${W.act})`, `กิจกรรมพิเศษ (${W.special})`, `รวม (${d.wsum})`, 'เกรด']];
-      d.rows.forEach(r => aoa.push([num(r.no) || r.no, r.firstName, r.nickname, r.saving, r.duty, r.assembly, r.act, r.special, r.total, r.grade]));
-      const ws = XLSX.utils.aoa_to_sheet(aoa);
-      ws['!cols'] = [{ wch: 7 }, { wch: 28 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 10 }, { wch: 7 }];
-      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'คะแนน');
-      XLSX.writeFile(wb, `คะแนนหน้าที่พลเมือง_${st.roomName || ''}.xlsx`);
+      await A._xlsx();
+      const st = S.settings, wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, A._detailSheet(SC), 'คะแนนสะสม');
+      XLSX.writeFile(wb, `คะแนนสะสม_${safeName(st.roomName)}.xlsx`);
+    } catch (e) { UI.toast(e.message, 'err'); }
+  },
+  async exportRounds() {
+    try {
+      await A._xlsx();
+      const g = RG, st = S.settings, cur = await api('scoreCompute');
+      const head = ['เลขที่', 'ชื่อ-นามสกุล', 'ชื่อเล่น'];
+      g.rounds.forEach(c => {
+        if (c.type === 'calc') PART_LIST.forEach(([k, , l]) => { if (g.rows.some(r => r.rounds[c.key] && r.rounds[c.key].parts && r.rounds[c.key].parts[k] !== undefined)) head.push(`${c.name}: ${l}`); });
+        head.push(`${c.name} (${c.max})`);
+      });
+      head.push(`รวม (${g.maxSum})`, 'เกรด');
+      const aoa = [['สรุปคะแนนรายวิชาหน้าที่พลเมือง'], [`${st.schoolName || ''} ${st.roomName || ''} ${st.term ? 'ภาคเรียน ' + st.term : ''}`], [], head];
+      g.rows.forEach(r => {
+        const row = [num(r.no) || r.no, r.firstName, r.nickname];
+        g.rounds.forEach(c => {
+          const x = r.rounds[c.key];
+          if (c.type === 'calc') PART_LIST.forEach(([k]) => { if (g.rows.some(y => y.rounds[c.key] && y.rounds[c.key].parts && y.rounds[c.key].parts[k] !== undefined)) row.push(x && x.parts && x.parts[k] !== undefined ? x.parts[k] : ''); });
+          row.push(x ? x.score : '');
+        });
+        row.push(r.total, r.complete ? r.grade : '');
+        aoa.push(row);
+      });
+      const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 7 }, { wch: 26 }, { wch: 9 }].concat(Array(head.length - 3).fill({ wch: 14 }));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'คะแนนรวมและเกรด');
+      XLSX.utils.book_append_sheet(wb, A._detailSheet(cur), 'คะแนนสะสมละเอียด');
+      XLSX.writeFile(wb, `คะแนนและเกรด_${safeName(st.roomName)}.xlsx`);
     } catch (e) { UI.toast(e.message, 'err'); }
   },
   async exportPdf(btn) {
@@ -1157,14 +1330,14 @@ const A = {
       const d = SC, W = d.weights, st = S.settings;
       const td = 'border:1px solid #9bb;padding:5px 6px;text-align:center';
       const html = `<div style="font-family:Sarabun,sans-serif;color:#10283A;padding:6px 4px;font-size:12px">
-        <div style="text-align:center;margin-bottom:10px"><img src="assets/logo-512.png" style="width:56px"><div style="font:600 18px Mitr,Sarabun">สรุปคะแนนรายวิชาหน้าที่พลเมือง</div>
+        <div style="text-align:center;margin-bottom:10px"><img src="assets/logo-512.png" style="width:56px"><div style="font:600 18px Mitr,Sarabun">สรุปคะแนนสะสมรายวิชาหน้าที่พลเมือง${d.from ? ' (หลัง ' + thDate(d.from) + ')' : ''}</div>
         <div>${esc(st.schoolName || '')} ${esc(st.roomName || '')} ${st.term ? 'ภาคเรียน ' + esc(st.term) : ''}</div></div>
         <table style="border-collapse:collapse;width:100%"><thead><tr style="background:#D7F5EA">
-        <th style="${td}">เลขที่</th><th style="${td};text-align:left">ชื่อ-นามสกุล</th><th style="${td}">ออมเงิน<br>(${fx(W.saving)})</th><th style="${td}">ทำเวร<br>(${fx(W.duty)})</th><th style="${td}">เข้าแถว<br>(${fx(W.assembly)})</th><th style="${td}">กิจกรรม<br>(${fx(W.act)})</th><th style="${td}">พิเศษ<br>(${fx(W.special)})</th><th style="${td}">รวม<br>(${fx(d.wsum)})</th><th style="${td}">เกรด</th></tr></thead>
-        <tbody>${d.rows.map(r => `<tr><td style="${td}">${esc(r.no)}</td><td style="${td};text-align:left">${esc(r.firstName)}</td><td style="${td}">${fx(r.saving)}</td><td style="${td}">${fx(r.duty)}</td><td style="${td}">${fx(r.assembly)}</td><td style="${td}">${fx(r.act)}</td><td style="${td}">${fx(r.special)}</td><td style="${td}"><b>${fx(r.total)}</b></td><td style="${td}"><b>${esc(r.grade)}</b></td></tr>`).join('')}</tbody></table>
+        <th style="${td}">เลขที่</th><th style="${td};text-align:left">ชื่อ-นามสกุล</th><th style="${td}">ออมเงิน<br>(${fx(W.saving)})</th><th style="${td}">ทำเวร<br>(${fx(W.duty)})</th><th style="${td}">เข้าแถว<br>(${fx(W.assembly)})</th><th style="${td}">กิจกรรม<br>(${fx(W.act)})</th><th style="${td}">พิเศษ<br>(${fx(W.special)})</th><th style="${td}">รวม<br>(${fx(d.wsum)})</th><th style="${td}">ร้อยละ</th></tr></thead>
+        <tbody>${d.rows.map(r => `<tr><td style="${td}">${esc(r.no)}</td><td style="${td};text-align:left">${esc(r.firstName)}</td><td style="${td}">${fx(r.saving)}</td><td style="${td}">${fx(r.duty)}</td><td style="${td}">${fx(r.assembly)}</td><td style="${td}">${fx(r.act)}</td><td style="${td}">${fx(r.special)}</td><td style="${td}"><b>${fx(r.total)}</b></td><td style="${td}">${fx(r.pct)}</td></tr>`).join('')}</tbody></table>
         <div style="margin-top:28px;display:flex;justify-content:flex-end"><div style="text-align:center">ลงชื่อ ...................................... ครูประจำวิชา<br>(......................................)</div></div>
-        <div style="margin-top:16px;font-size:10px;color:#557">พิมพ์จากระบบน้องพลเมืองดี ${thDate(S.today)} · พัฒนาโดย นางสาวตรีทิพพา แก้วหานาม ครู โรงเรียนพิทยาลงกรณ์พิทยาคม</div></div>`;
-      await html2pdf().set({ margin: 10, filename: `คะแนนหน้าที่พลเมือง_${st.roomName || ''}.pdf`, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true }, jsPDF: { format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'] } }).from(html).save();
+        <div style="margin-top:16px;font-size:10px;color:#557">พิมพ์จากระบบน้องพลเมืองดี ${thDate(S.today)} · ${esc(DEV)}</div></div>`;
+      await html2pdf().set({ margin: 10, filename: `คะแนนหน้าที่พลเมือง_${safeName(st.roomName)}.pdf`, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true }, jsPDF: { format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'] } }).from(html).save();
     } catch (e) { UI.toast(e.message, 'err'); }
     btn.disabled = false;
   },
@@ -1337,7 +1510,8 @@ const A = {
     ['schoolName', 'roomName', 'term', 'appUrl', 'w_saving', 'w_duty', 'w_assembly', 'w_act', 'w_special', 't_duty', 't_special', 'lineTo'].forEach(k => { s[k] = f[k].value.trim(); });
     if (f.lineToken.value.trim()) s.lineToken = f.lineToken.value.trim();
     s.gradeScale = JSON.stringify([...f.querySelectorAll('[data-g]')].map(i => [num(i.value), i.dataset.g]));
-    try { await api('settingsSave', { settings: s }); bust('settingsGet', 'scoreCompute'); SC = null; UI.toast('บันทึกการตั้งค่าแล้ว ✓', 'ok'); await refreshBoot(); }
+    if (S.roundsCfg && S.roundsCfg.length) s.rounds = JSON.stringify(S.roundsCfg.map((c, i) => Object.assign({}, c, { name: (f.querySelector(`[data-rk="${i}"]`).value.trim() || c.name), max: num(f.querySelector(`[data-rm="${i}"]`).value) || c.max })));
+    try { await api('settingsSave', { settings: s }); bust('settingsGet', 'scoreCompute', 'roundsGet'); SC = null; RG = null; UI.toast('บันทึกการตั้งค่าแล้ว ✓', 'ok'); await refreshBoot(); }
     catch (err) { UI.toast(err.message, 'err'); }
   },
   async lineGroupDel(id) {
@@ -1380,7 +1554,7 @@ document.querySelectorAll('[data-ic]').forEach(el => { el.innerHTML = ic(el.data
   history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + '#/' + go.replace(/^#?\/?/, ''));
 })();
 const DEMO_READY = DEMO ? new Promise((ok, no) => {
-  const s = document.createElement('script'); s.src = 'js/demo.js';
+  const s = document.createElement('script'); s.src = 'js/demo.js?v=20261216';
   s.onload = () => window.NPD_DEMO_READY.then(ok, no); s.onerror = no;
   document.head.appendChild(s);
 }) : null;
