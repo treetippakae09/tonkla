@@ -561,7 +561,7 @@ function actStudentCard(a, kind) {
     ${m && m.answer && a.closed ? `<div class="small muted" style="margin-top:8px">คำตอบของฉัน: ${esc(m.answer)}</div>` : ''}
     ${m && m.status === 'approved' ? `<p class="center" style="margin:10px 0 0">🎉 ได้รับ ${fx(m.points)} คะแนน</p>` : ''}
     ${m && m.note ? `<p class="small" style="color:var(--bad)">ครู: ${esc(m.note)}</p>` : ''}
-    ${a.closed ? '<p class="small muted center" style="margin:10px 0 0">ครูปิดรับส่งกิจกรรมนี้แล้ว</p>'
+    ${a.closed ? `<p class="small muted center" style="margin:10px 0 0">ครูปิดรับส่งกิจกรรมนี้แล้ว</p>${m && (m.status === 'approved' || m.status === 'pending') ? '' : a.redoWait ? '<div class="redo wait" style="justify-content:center">⏳ ส่งคำขอแล้ว รอครูเปิดให้ส่ง</div>' : `<button class="btn block mt redo-btn" onclick="A.redoAsk('${kind}','${a.id}')">📝 ขอส่งงานอีกครั้ง</button>`}`
       : !m || m.status !== 'approved' ? `<button class="btn ${m ? '' : 'primary'} block mt" onclick="A.submitForm('${a.id}')">${m ? (m.status === 'rejected' ? '🔁 ส่งใหม่' : '✏️ แก้ไขงานที่ส่ง') : kind === 'assembly' ? '📝 สรุปความรู้หน้าเสาธง' : '📤 ส่งงาน'}</button>` : ''}</div>`;
 }
 
@@ -644,7 +644,7 @@ function scoreStudent() {
       <div class="sec-title"><h3>📈 คะแนนสะสม${g.since ? 'รอบปัจจุบัน' : ''}</h3></div>
       <div class="card pad center"><div class="small muted">คะแนนสะสมตอนนี้</div><div class="big-grade">${fx(r.total)}<span style="font-size:1.2rem" class="muted">/${fx(d.wsum)}</span></div><div class="small muted">คิดเป็น ${fx(r.pct)}%</div>${sinceNote(d)}</div>
       <div class="mt">${scoreParts(r, d, redo)}</div>
-      ${redo.length ? `<div class="sec-title"><h3>📝 คำขอส่งงานเพิ่มของฉัน</h3></div><div class="list">${redo.map(x => `<div class="li"><div class="grow"><div class="t">${REDO_TH[x.part]}</div><div class="s">${thDate(x.ts.slice(0, 10))}${x.message ? ' · ' + esc(x.message) : ''}${x.note ? ' · ครู: ' + esc(x.note) : ''}</div></div>${redoChip(x)}</div>`).join('')}</div>` : ''}`);
+      ${redo.length ? `<div class="sec-title"><h3>📝 คำขอส่งงานเพิ่มของฉัน</h3></div><div class="list">${redo.map(x => `<div class="li"><div class="grow"><div class="t">${REDO_TH[x.part]}${x.title ? ' · ' + esc(x.title) : ''}</div><div class="s">${thDate(x.ts.slice(0, 10))}${x.message ? ' · ' + esc(x.message) : ''}${x.note ? ' · ครู: ' + esc(x.note) : ''}</div></div>${redoChip(x)}</div>`).join('')}</div>` : ''}`);
   })));
 }
 const REDO_TH = { duty: 'ทำเวร', assembly: 'เข้าแถว', normal: 'กิจกรรม', special: 'กิจกรรมพิเศษ' };
@@ -658,7 +658,7 @@ PAGES.redo = () => {
   load('redoList', {}, list => {
     const nw = list.filter(x => x.status === 'new'), old = list.filter(x => x.status !== 'new');
     const card = x => `<div class="card pad mb"><div class="row"><b class="grow">${stuLine(x.username)}</b>${redoChip(x)}</div>
-      <div class="mt">ขอส่งเพิ่ม: <b>${REDO_TH[x.part]}</b></div>${x.message ? `<div class="small" style="margin-top:4px">💬 ${esc(x.message)}</div>` : ''}
+      <div class="mt">ขอส่งเพิ่ม: <b>${REDO_TH[x.part]}</b>${x.title ? `<div>📌 ${esc(x.title)}</div>` : ''}</div>${x.message ? `<div class="small" style="margin-top:4px">💬 ${esc(x.message)}</div>` : ''}
       <div class="small muted">${thDate(x.ts.slice(0, 10))} ${timeOf(x.ts)} น.</div>
       ${x.status === 'new' ? `<div class="row wrap mt"><label class="small">เปิดให้ส่งได้ <select id="rd_${x.id}"><option value="1">1 วัน</option><option value="3" selected>3 วัน</option><option value="7">7 วัน</option><option value="14">14 วัน</option></select></label>
         <button class="btn sm bad right" onclick="A.redoDecide('${x.id}',false)">ไม่อนุมัติ</button><button class="btn sm ok" onclick="A.redoDecide('${x.id}',true)">✓ อนุมัติ</button></div>` : ''}</div>`;
@@ -1376,15 +1376,17 @@ const A = {
 
   /* ----- score ----- */
   scTab(t) { SCT.tab = t; PAGES.score(t); },
-  redoAsk(part) {
-    UI.open(`<div class="sheet-head"><h3>📝 ขอส่งงานเพิ่ม: ${REDO_TH[part]}</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>
-      <p class="small muted">ระบบจะแจ้งครูทาง LINE เมื่อครูอนุมัติ เธอจะส่งงาน${part === 'duty' ? 'เวรวันที่พลาด' : 'ที่ปิดไปแล้ว'}เพิ่มได้</p>
+  redoAsk(part, actId) {
+    const a = actId && (A._acts || []).find(x => x.id === actId);
+    UI.open(`<div class="sheet-head"><h3>📝 ขอส่งงาน${actId ? 'อีกครั้ง' : 'เพิ่ม: ' + REDO_TH[part]}</h3><button class="btn ghost" onclick="UI.close()">✕</button></div>
+      <p class="small muted">ระบบจะส่งการ์ดแจ้งครูทาง LINE (แชทส่วนตัวของครู ไม่เข้ากลุ่ม) เมื่อครูอนุมัติ เธอจะส่งงาน${part === 'duty' ? 'เวรวันที่พลาด' : actId ? 'นี้' : 'ที่ปิดไปแล้ว'}ได้</p>
       <label>บอกครูหน่อย (ไม่บังคับ)<textarea id="redoMsg" rows="3" maxlength="300" placeholder="เช่น วันนั้นป่วย / ลืมส่ง / อยากแก้งานให้ดีขึ้น"></textarea></label>
-      <button class="btn primary block big mt" onclick="A.redoSend('${part}',this)">ส่งคำขอถึงครู</button>`);
+      <button class="btn primary block big mt" onclick="A.redoSend('${part}',this,'${actId || ''}')">ส่งคำขอถึงครู</button>`);
+    if (a) $('.sheet-head').insertAdjacentHTML('afterend', `<div class="card pad mb small"><b>${esc(a.title)}</b><div class="muted">${thDate(a.date)} · ${fx(a.points)} คะแนน</div></div>`);
   },
-  async redoSend(part, btn) {
+  async redoSend(part, btn, actId) {
     btn.disabled = true;
-    try { const d = await api('redoSend', { part, message: $('#redoMsg').value }); UI.close(); bust('redoMine'); UI.toast(d.alerted ? 'ส่งคำขอแล้ว แจ้งครูทาง LINE แล้ว ✓' : 'ส่งคำขอแล้ว รอครูอนุมัติ ✓', 'ok'); route(); }
+    try { const d = await api('redoSend', { part, activityId: actId || '', message: $('#redoMsg').value }); UI.close(); bust('redoMine', 'actList'); UI.toast(d.alerted ? 'ส่งคำขอแล้ว แจ้งครูทาง LINE แล้ว ✓' : 'ส่งคำขอแล้ว รอครูอนุมัติ ✓', 'ok'); route(); }
     catch (e) { UI.toast(e.message, 'err'); btn.disabled = false; }
   },
   async redoDecide(id, ok) {
