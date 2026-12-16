@@ -370,3 +370,7 @@ body.roster-mode .tabbar { display: none; }
 tr.tap { cursor: pointer; }
 tr.tap:active td { background: var(--bg2); }
 .bars .got { color: var(--sea); font-size: 1rem; }
+.rparts { margin: 6px 0 2px; padding: 6px 10px; background: var(--soft, #eef7f4); border-radius: 12px; }
+.rparts .rp { display: flex; align-items: center; gap: 4px; padding: 5px 0; border-bottom: 1px dotted rgba(0,0,0,.08); font-size: .92rem; }
+.rparts .rp:last-of-type { border-bottom: 0; }
+.rparts .rp b.ok { color: var(--sea); }

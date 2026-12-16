@@ -607,12 +607,28 @@ function scoreStudent() {
     const anyRound = g.rounds.some(c => gr && gr.rounds[c.key]);
     view(`<div class="sec-title"><h2>${ic('score','hi')}คะแนนของฉัน</h2></div>
       ${anyRound ? `<div class="card pad"><h3 class="mb">📑 คะแนนแต่ละรอบ</h3>
-        ${g.rounds.map(c => { const x = gr.rounds[c.key]; return `<div class="row" style="padding:6px 0;border-bottom:1px dashed var(--soft)"><span class="grow">${esc(c.name)}${x && x.parts ? `<div class="small muted">${PART_LIST.filter(p => x.parts[p[0]] !== undefined).map(p => p[2] + ' ' + fx(x.parts[p[0]]) + (x.pmax && x.pmax[p[0]] !== undefined ? '/' + x.pmax[p[0]] : '')).join(' · ')}</div>` : ''}</span><b>${x ? fx(x.score) : '<span class="muted">รอครู</span>'}</b><span class="muted small">/${c.max}</span></div>`; }).join('')}
+        ${g.rounds.map(c => { const x = gr.rounds[c.key]; return `<div style="padding:6px 0;border-bottom:1px dashed var(--soft)"><div class="row"><span class="grow">${esc(c.name)}</span><b>${x ? fx(x.score) : '<span class="muted">รอครู</span>'}</b><span class="muted small">/${c.max}</span></div>${x && x.parts ? roundPartsHtml(x, (g.info || {})[c.key]) : ''}</div>`; }).join('')}
         <div class="row mt"><b class="grow">รวม</b><b style="font-size:1.3rem">${fx(gr.total)}</b><span class="muted small">/${g.maxSum}</span>${gr.complete ? `<span class="small" style="margin-left:10px">เกรด</span><span class="grade ${gradeCls(gr.grade)}" style="margin-left:4px">${esc(gr.grade)}</span>` : ''}</div></div>` : ''}
       <div class="sec-title"><h3>📈 คะแนนสะสม${g.since ? 'รอบปัจจุบัน' : ''}</h3></div>
       <div class="card pad center"><div class="small muted">คะแนนสะสมตอนนี้</div><div class="big-grade">${fx(r.total)}<span style="font-size:1.2rem" class="muted">/${fx(d.wsum)}</span></div><div class="small muted">คิดเป็น ${fx(r.pct)}%</div>${sinceNote(d)}</div>
       <div class="mt">${scoreParts(r, d)}</div>`);
   }));
+}
+
+/** รายละเอียดแต่ละส่วนในรอบ: ได้กี่คะแนนจากเต็ม + ทำได้เท่าไรเทียบคนที่ทำได้มากที่สุดในห้อง */
+function roundPartsHtml(x, info) {
+  const top = (info && info.top) || {}, d = x.detail || {};
+  const what = {
+    saving: [`ออมแล้ว ${baht(d.savingCash || 0)}`, `สูงสุดในห้อง ${baht(top.saving || 0)}`],
+    duty: [`เวรสะอาด ${d.dutyClean || 0} ครั้ง`, `สูงสุดในห้อง ${top.duty || 0} ครั้ง`],
+    assembly: [`ได้ ${fx(d.assemblyEarned || 0)} คะแนน`, `สูงสุดในห้อง ${fx(top.assembly || 0)}`],
+    act: [`ได้ ${fx(d.actEarned || 0)} คะแนน`, `สูงสุดในห้อง ${fx(top.act || 0)}`],
+    special: [`ได้ ${fx(d.specialEarned || 0)} คะแนน`, `สูงสุดในห้อง ${fx(top.special || 0)}`]
+  };
+  return `<div class="rparts">${PART_LIST.filter(p => x.parts[p[0]] !== undefined).map(([k, , l]) => {
+    const got = x.parts[k], max = x.pmax && x.pmax[k] !== undefined ? x.pmax[k] : null;
+    return `<div class="rp"><span class="grow">${l}${x.detail ? `<div class="small muted">${what[k][0]} · ${what[k][1]}</div>` : ''}</span><b class="${max !== null && got >= max ? 'ok' : ''}">${fx(got)}</b>${max !== null ? `<span class="muted small">/${max}</span>` : ''}</div>`;
+  }).join('')}<div class="small muted" style="margin-top:4px">เต็มของแต่ละส่วน = เพื่อนที่ทำได้มากที่สุดในห้อง</div></div>`;
 }
 
 function gradeCls(g) { return +g === 0 ? 'g0' : +g < 2 ? 'g1' : ''; }

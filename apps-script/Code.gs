@@ -42,8 +42,8 @@ var DEFAULT_SETTINGS = {
   lineToken: '',
   lineTo: '',
   w_saving: '20', w_duty: '20', w_act: '25', w_special: '15', w_assembly: '20', // รวม 100
-  t_duty: '10',     // จำนวนครั้งทำเวรสะอาดที่ได้คะแนนเต็ม
-  t_special: '0',   // คะแนนกิจกรรมพิเศษที่ได้เต็ม (0 = ใช้คะแนนรวมของทุกกิจกรรมพิเศษ)
+  t_duty: '10',     // (ไม่ใช้แล้ว: คะแนนเต็มแต่ละส่วน = คนที่ทำได้มากที่สุดในห้อง)
+  t_special: '0',   // (ไม่ใช้แล้ว)
   rounds: JSON.stringify([
     { key: 'r1', name: 'คะแนนเก็บก่อนกลางภาค', max: 40, type: 'calc' },
     { key: 'mid', name: 'สอบกลางภาค', max: 10, type: 'manual' },
@@ -193,6 +193,18 @@ function today_() { return Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd'
 function uid_() { return Utilities.getUuid().replace(/-/g, '').slice(0, 12); }
 function num_(v) { var n = parseFloat(v); return isNaN(n) ? 0 : n; }
 function r2_(n) { return Math.round(n * 100) / 100; }
+/** ปัดเป็นจำนวนเต็ม: ทศนิยม .5 ขึ้นไปปัดขึ้น */
+function rInt_(n) { return Math.floor(Number(n || 0) + 0.5 + 1e-9); }
+/** แบ่งคะแนนเต็ม max ให้แต่ละส่วนเป็นจำนวนเต็ม ตามสัดส่วน weights (ผลรวม = max พอดี) */
+function splitInt_(max, weights) {
+  var keys = Object.keys(weights), sum = 0, out = {}, used = 0;
+  keys.forEach(function (k) { sum += weights[k]; });
+  if (!sum) return out;
+  var rem = keys.map(function (k) { var v = max * weights[k] / sum; out[k] = Math.floor(v + 1e-9); used += out[k]; return { k: k, f: v - out[k] }; });
+  rem.sort(function (a, b) { return b.f - a.f; });
+  for (var i = 0; used < max && i < rem.length; i++, used++) out[rem[i].k]++;
+  return out;
+}
 
 function hash_(s) {
   var b = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8);
@@ -627,10 +639,17 @@ function dutyPendingDates_() {
   return Object.keys(m).sort().reverse().map(function (d) { return { date: d, n: m[d] }; });
 }
 
+/** จำนวนครั้งเวรสะอาดมากที่สุดในห้อง (= เต็ม) */
+function dutyTop_() {
+  var c = {}, top = 0;
+  read_('Duty').forEach(function (r) { if (r.status === 'clean') { c[r.username] = (c[r.username] || 0) + 1; top = Math.max(top, c[r.username]); } });
+  return top;
+}
+
 ACTIONS.dutyMy = function (req, u) {
   var rows = read_('Duty').filter(function (r) { return r.username === u.username; })
     .sort(function (a, b) { return a.date < b.date ? 1 : -1; });
-  return { rows: rows.map(function (r) { delete r._r; return r; }), clean: rows.filter(function (r) { return r.status === 'clean'; }).length, target: num_(settings_().t_duty), dutyDay: u.dutyDay, today: today_() };
+  return { rows: rows.map(function (r) { delete r._r; return r; }), clean: rows.filter(function (r) { return r.status === 'clean'; }).length, target: dutyTop_(), dutyDay: u.dutyDay, today: today_() };
 };
 
 /* ---------- กิจกรรม / กิจกรรมพิเศษ ---------- */
@@ -834,27 +853,33 @@ function scoreCalc_(from, to, onlyUser) {
     if (s.status !== 'rejected') x.sent++;
     if (s.status === 'approved') { x.ok++; x.pts += num_(s.points); }
   });
-  var tDuty = num_(st.t_duty) || 1;
-  var tSpecial = num_(st.t_special) || T.special.pts;
-  var active = { saving: sv.days > 0 && sv.top > 0, duty: dutyAny, act: T.normal.pts > 0, special: tSpecial > 0, assembly: T.assembly.pts > 0 };
+  // เต็มของแต่ละส่วน = คนที่ทำได้มากที่สุดในห้อง (ในช่วงวันที่นี้)
+  var studsAll = students_(), M = { duty: 0, act: 0, special: 0, assembly: 0 };
+  studsAll.forEach(function (s) {
+    var e = E[s.username];
+    M.duty = Math.max(M.duty, dutyClean[s.username] || 0);
+    if (e) { M.act = Math.max(M.act, e.normal.pts); M.special = Math.max(M.special, e.special.pts); M.assembly = Math.max(M.assembly, e.assembly.pts); }
+  });
+  var active = { saving: sv.top > 0, duty: M.duty > 0, act: M.act > 0, special: M.special > 0, assembly: M.assembly > 0 };
   var wsum = 0;
   PARTS.forEach(function (k) { if (active[k]) wsum += W[k]; });
 
-  var studs = students_();
+  var studs = studsAll;
   if (onlyUser) studs = studs.filter(function (s) { return s.username === onlyUser; });
   var Z = { sent: 0, ok: 0, pts: 0 };
   var rows = studs.map(function (s) {
     var e = E[s.username] || { normal: Z, special: Z, assembly: Z }, cash = r2_(sv.tot[s.username] || 0);
     var raw = {
       saving: sv.top ? Math.min(1, cash / sv.top) : 0,
-      duty: Math.min(1, (dutyClean[s.username] || 0) / tDuty),
-      act: T.normal.pts ? Math.min(1, e.normal.pts / T.normal.pts) : 0,
-      special: tSpecial ? Math.min(1, e.special.pts / tSpecial) : 0,
-      assembly: T.assembly.pts ? Math.min(1, e.assembly.pts / T.assembly.pts) : 0
+      duty: M.duty ? Math.min(1, (dutyClean[s.username] || 0) / M.duty) : 0,
+      act: M.act ? Math.min(1, e.normal.pts / M.act) : 0,
+      special: M.special ? Math.min(1, e.special.pts / M.special) : 0,
+      assembly: M.assembly ? Math.min(1, e.assembly.pts / M.assembly) : 0
     };
     var out = { no: s.no, username: s.username, firstName: s.firstName, nickname: s.nickname }, total = 0;
-    PARTS.forEach(function (k) { out[k] = active[k] ? r2_(raw[k] * W[k]) : 0; total += out[k]; });
-    out.total = r2_(total);
+    PARTS.forEach(function (k) { out[k] = active[k] ? rInt_(raw[k] * W[k]) : 0; total += out[k]; });
+    out.raw = raw;
+    out.total = total;
     out.pct = wsum ? r2_(total / wsum * 100) : 0;
     out.grade = gradeOf_(out.pct, scale);
     out.detail = {
@@ -867,7 +892,7 @@ function scoreCalc_(from, to, onlyUser) {
     return out;
   });
   return { weights: W, wfull: wfull, wsum: wsum, active: active, from: from || '', to: to || '',
-    targets: { duty: tDuty, special: tSpecial, act: T.normal.pts, assembly: T.assembly.pts, actN: T.normal.n, specialN: T.special.n, assemblyN: T.assembly.n, savingDays: sv.days, savingTop: sv.top },
+    targets: { duty: M.duty, special: M.special, act: M.act, assembly: M.assembly, actN: T.normal.n, specialN: T.special.n, assemblyN: T.assembly.n, savingDays: sv.days, savingTop: sv.top },
     scale: scale, rows: rows, at: now_() };
 }
 
@@ -891,18 +916,36 @@ ACTIONS.roundsGet = function (req, u) {
   cfg.forEach(function (c) { maxSum += num_(c.max); });
   read_('RoundScores').forEach(function (r) {
     var p = {}; try { p = JSON.parse(r.parts || '{}'); } catch (e) {}
-    (map[r.username] = map[r.username] || {})[r.round] = { score: num_(r.score), parts: p.p || null, detail: p.d || null };
+    if (p.p) Object.keys(p.p).forEach(function (k) { p.p[k] = rInt_(p.p[k]); });
+    (map[r.username] = map[r.username] || {})[r.round] = { score: rInt_(num_(r.score)), parts: p.p || null, pmax: p.m || null, detail: p.d || null };
+  });
+  // คะแนนเต็มแต่ละส่วน + ค่าสูงสุดของห้องในแต่ละประเภท (ต่อรอบ)
+  var meta = roundMeta_(), W = {}, st = settings_(), info = {};
+  PARTS.forEach(function (k) { W[k] = num_(st['w_' + k]); });
+  var TOPK = { saving: 'savingCash', duty: 'dutyClean', assembly: 'assemblyEarned', act: 'actEarned', special: 'specialEarned' };
+  cfg.forEach(function (c) {
+    if (c.type !== 'calc') return;
+    var top = {}, pm = null, any = false;
+    Object.keys(map).forEach(function (un) {
+      var x = map[un][c.key]; if (!x) return; any = true;
+      if (x.pmax && !pm) pm = x.pmax;
+      if (x.detail) PARTS.forEach(function (k) { top[k] = Math.max(top[k] || 0, num_(x.detail[TOPK[k]])); });
+    });
+    if (!any) return;
+    if (!pm) { var act = (meta[c.key] || {}).active || {}, wa = {}; PARTS.forEach(function (k) { if (act[k]) wa[k] = W[k]; }); pm = splitInt_(num_(c.max), wa); }
+    info[c.key] = { pmax: pm, top: top };
   });
   var studs = students_();
   if (!isTeacher_(u)) studs = studs.filter(function (s) { return s.username === u.username; });
   var rows = studs.map(function (s) {
     var m = map[s.username] || {}, total = 0, filled = 0;
+    Object.keys(m).forEach(function (k) { if (info[k]) m[k].pmax = info[k].pmax; });
     cfg.forEach(function (c) { if (m[c.key]) { total += m[c.key].score; filled++; } });
-    total = r2_(total);
+    total = rInt_(total);
     return { no: s.no, username: s.username, firstName: s.firstName, nickname: s.nickname, rounds: m, total: total,
       complete: filled === cfg.length, grade: filled ? gradeOf_(maxSum ? total / maxSum * 100 : 0, scale) : '' };
   });
-  return { rounds: cfg, meta: roundMeta_(), since: settings_().scoreSince || '', maxSum: maxSum, scale: scale, rows: rows };
+  return { rounds: cfg, meta: meta, info: info, since: st.scoreSince || '', maxSum: maxSum, scale: scale, rows: rows };
 };
 
 /** คำนวณรอบคะแนนเก็บ: เฉลี่ยคะแนนสะสมช่วง (from, to] ให้เต็มตามคะแนนของรอบ แล้วบันทึก */
@@ -914,11 +957,13 @@ ACTIONS.roundCalc = function (req, u) {
   need_(!from || from < to, 'วันที่เริ่มต้องก่อนวันที่สิ้นสุด');
   var R = scoreCalc_(from, to, '');
   need_(R.wsum > 0, 'ยังไม่มีข้อมูลคะแนนในช่วงวันที่นี้');
-  var f = max / R.wsum, ts = now_();
+  var ts = now_(), wAct = {};
+  PARTS.forEach(function (k) { if (R.active[k]) wAct[k] = R.weights[k]; });
+  var pm = splitInt_(max, wAct); // คะแนนเต็มแต่ละส่วนในรอบนี้ (จำนวนเต็ม รวม = max)
   var rows = R.rows.map(function (r) {
-    var parts = {};
-    PARTS.forEach(function (k) { if (R.active[k]) parts[k] = r2_(r[k] * f); });
-    return { round: c.key, username: r.username, score: r2_(r.total * f), parts: JSON.stringify({ p: parts, d: r.detail }), by: u.username, ts: ts };
+    var parts = {}, score = 0;
+    PARTS.forEach(function (k) { if (R.active[k]) { parts[k] = rInt_(r.raw[k] * pm[k]); score += parts[k]; } });
+    return { round: c.key, username: r.username, score: score, parts: JSON.stringify({ p: parts, d: r.detail, m: pm }), by: u.username, ts: ts };
   });
   return lock_(function () {
     remove_('RoundScores', read_('RoundScores').filter(function (x) { return x.round === c.key; }));
@@ -942,7 +987,7 @@ ACTIONS.roundManual = function (req, u) {
     var keep = {};
     (req.scores || []).forEach(function (x) { keep[x.username] = 1; });
     remove_('RoundScores', read_('RoundScores').filter(function (x) { return x.round === c.key && keep[x.username]; }));
-    append_('RoundScores', list.map(function (x) { return { round: c.key, username: x.username, score: r2_(num_(x.score)), parts: '', by: u.username, ts: ts }; }));
+    append_('RoundScores', list.map(function (x) { return { round: c.key, username: x.username, score: rInt_(num_(x.score)), parts: '', by: u.username, ts: ts }; }));
     var meta = roundMeta_();
     meta[c.key] = { at: ts, by: u.username };
     setSettings_({ roundMeta: JSON.stringify(meta) });
