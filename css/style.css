@@ -369,3 +369,4 @@ body.roster-mode .tabbar { display: none; }
 .bars .b.off { opacity: .55; }
 tr.tap { cursor: pointer; }
 tr.tap:active td { background: var(--bg2); }
+.bars .got { color: var(--sea); font-size: 1rem; }
