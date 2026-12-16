@@ -11,11 +11,11 @@
  */
 
 var CFG = {
-  FOLDER_ID: '', // โฟลเดอร์ Google Drive เก็บภาพ (เว้นว่าง = ระบบสร้างโฟลเดอร์ให้เอง)
+  FOLDER_ID: '1P2nR3L1-_g2rpj5r3GCkK4a99P_6Of3J', // โฟลเดอร์ Google Drive เก็บภาพ (เว้นว่าง = ระบบสร้างโฟลเดอร์ให้เอง)
   IMAGE_KEEP_DAYS: 10,                              // ลบภาพอัตโนมัติเมื่อเก่ากว่า (วัน)
   TZ: 'Asia/Bangkok',
   MENU_KEYWORDS: ['พด'],                            // พิมพ์คำเหล่านี้ใน LINE แล้วบอทตอบการ์ดเมนู (เพิ่มคำได้)
-  APP_URL: '' // ใช้เมื่อยังไม่ได้ใส่ "ลิงก์เว็บแอป" ในหน้าตั้งค่า
+  APP_URL: 'https://treetippakae09.github.io/tonkla/' // ใช้เมื่อยังไม่ได้ใส่ "ลิงก์เว็บแอป" ในหน้าตั้งค่า
 };
 
 var SCHEMA = {
@@ -35,7 +35,7 @@ var SCHEMA = {
 };
 
 var DEFAULT_SETTINGS = {
-  schoolName: '',
+  schoolName: 'โรงเรียนพิทยาลงกรณ์พิทยาคม',
   roomName: 'ห้องเรียนของฉัน',
   term: '',
   appUrl: '',
