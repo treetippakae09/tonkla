@@ -229,6 +229,7 @@ PAGES.home = () => load('dashboard', {}, d => {
       ${tile('#/review/special', 'special', 'อนุมัติกิจกรรมพิเศษ', 'รอตรวจ ' + d.pendingSpecial + ' รายการ', d.pendingSpecial)}
       ${tile('#/act/assembly', 'assembly', 'รายงานการเข้าแถว', d.pendingAssembly ? 'รอตรวจ ' + d.pendingAssembly + ' รายการ' : 'เปิดรายงานวันนี้', d.pendingAssembly || 0)}
       ${tile('#/ledger', 'ledger', 'รายรับ-รายจ่าย', 'เงินห้อง')}
+      ${tile('#/score/overview', 'score', 'ภาพรวมห้อง', 'กราฟทุกคน ทุกกิจกรรม')}
       ${tile('#/score', 'score', 'คะแนนและเกรด', 'ตัดเกรด · ส่งออก')}
       ${tile('#/students', 'students', 'นักเรียน', d.students + ' คน')}
       ${isAdmin() ? tile('#/settings', 'settings', 'ตั้งค่าระบบ', 'คะแนน · LINE OA') : tile('#/me', 'user', 'บัญชีของฉัน', 'เปลี่ยนรหัสผ่าน')}
@@ -430,7 +431,7 @@ function dutyStudent() {
     const isDuty = String(d.dutyDay || '').split(',').includes(wd);
     view(`<div class="sec-title"><h2>${ic('duty','hi')}เวรของฉัน</h2></div>
       <div class="card pad"><div class="row"><div class="grow"><div class="small muted">วันเวรของฉัน</div><div class="h" style="font-size:1.2rem">${days.length ? days.map(x => 'วัน' + x).join(', ') : 'ยังไม่ได้กำหนด'}</div></div>
-      <div style="text-align:right"><div class="small muted">เวรสะอาด / เต็ม</div><div class="h" style="font-size:1.4rem;color:var(--sea)">${d.clean}/${d.target || d.clean}</div><div class="small muted">ครั้ง</div></div></div></div>
+      <div style="text-align:right"><div class="small muted">ผ่าน / ถึงเวร</div><div class="h" style="font-size:1.4rem;color:var(--sea)">${d.clean}/${d.target || d.clean}</div><div class="small muted">ครั้ง</div></div></div></div>
       <div class="card pad mt"><h3>วันนี้ ${thDate(d.today)}</h3>
         <p class="small muted" style="margin:4px 0 12px">${isDuty ? 'วันนี้เป็นวันเวรของเธอ ถ่ายภาพหลังทำความสะอาดเสร็จนะ' : 'วันนี้ไม่ใช่วันเวรปกติ แต่ส่งภาพช่วยเพื่อนได้'}</p>
         ${today ? `<div class="row mb">สถานะ: ${statusChip(today.status)}</div>` : ''}
@@ -573,7 +574,7 @@ function scoreParts(r, d) {
   const got = (a, b, unit) => `ได้ <b class="got">${a}</b> จากเต็ม <b>${b}</b> ${unit}`;
   const sub = {
     saving: `${got(baht(x.savingCash), baht(x.savingTop), '')}${x.savingCash < x.savingTop ? ` · <span style="color:var(--bad)">ขาด ${baht(x.savingTop - x.savingCash)}</span>` : ' 🏆'}`,
-    duty: `เวรสะอาด ${got(x.dutyClean, t.duty, 'ครั้ง')} · ส่งรายงาน ${x.dutySent} ครั้ง`,
+    duty: x.dutyDays ? `ผ่าน ${got(x.dutyClean, x.dutyDays, 'ครั้ง')} ที่ถึงเวร · ส่งรายงาน ${x.dutySent} ครั้ง${x.dutyClean < x.dutyDays ? ` · <span style="color:var(--bad)">พลาด ${x.dutyDays - x.dutyClean} ครั้ง</span>` : ' 🏆'}` : 'ยังไม่ถึงเวรในช่วงนี้ (ได้เต็ม)',
     assembly: `${got(fx(x.assemblyEarned), fx(t.assembly), 'คะแนน')} · ส่งสรุป ${x.assemblySent}/${t.assemblyN} ครั้ง ผ่าน ${x.assemblyOk}`,
     act: `${got(fx(x.actEarned), fx(t.act), 'คะแนน')} · ส่ง ${x.actSent}/${t.actN} งาน ผ่าน ${x.actOk}`,
     special: `${got(fx(x.specialEarned), fx(t.special), 'คะแนน')} · ส่ง ${x.specialSent}/${t.specialN} งาน ผ่าน ${x.specialOk}`
@@ -593,8 +594,9 @@ PAGES.score = (tab) => {
   if (!isTeacher()) return scoreStudent();
   SCT.tab = tab || SCT.tab;
   const head = `<div class="sec-title"><h2>${ic('score','hi')}คะแนนและเกรด</h2>${isAdmin() ? `<a class="btn sm ghost" href="#/settings">${ic('settings', 'in')} ตั้งค่า</a>` : ''}</div>`
-    + seg([['now', 'คะแนนสะสม'], ['rounds', 'รอบคะแนน & เกรด']], SCT.tab, 'A.scTab');
+    + seg([['overview', 'ภาพรวมห้อง'], ['now', 'คะแนนสะสม'], ['rounds', 'รอบคะแนน & เกรด']], SCT.tab, 'A.scTab');
   if (SCT.tab === 'rounds') return roundsTeacher(head);
+  if (SCT.tab === 'overview') return overviewTeacher(head);
   view(head + `<div class="card pad"><p class="small muted" style="margin-top:0">รวมคะแนนจาก ออมเงิน · ทำเวร · เข้าแถว · กิจกรรม · กิจกรรมพิเศษ แต่ละส่วนเทียบกับคนที่ทำได้มากที่สุดในห้อง (ได้เต็มส่วนนั้น) ส่วนที่ยังไม่มีใครได้คะแนนจะไม่นำมาคิด</p>
     <button class="btn primary block big" onclick="A.computeGrades(this)">🧮 คำนวณคะแนนสะสม</button></div><div id="scoreOut" class="mt"></div>`);
   if (SC) renderScore();
@@ -620,7 +622,7 @@ function roundPartsHtml(x, info) {
   const top = (info && info.top) || {}, d = x.detail || {};
   const what = {
     saving: [`ออมแล้ว ${baht(d.savingCash || 0)}`, `สูงสุดในห้อง ${baht(top.saving || 0)}`],
-    duty: [`เวรสะอาด ${d.dutyClean || 0} ครั้ง`, `สูงสุดในห้อง ${top.duty || 0} ครั้ง`],
+    duty: d.dutyDays !== undefined ? [`ถึงเวร ${d.dutyDays} ครั้ง`, `ผ่าน ${d.dutyClean || 0} ครั้ง`] : [`เวรสะอาด ${d.dutyClean || 0} ครั้ง`, `สูงสุดในห้อง ${top.duty || 0} ครั้ง`],
     assembly: [`ได้ ${fx(d.assemblyEarned || 0)} คะแนน`, `สูงสุดในห้อง ${fx(top.assembly || 0)}`],
     act: [`ได้ ${fx(d.actEarned || 0)} คะแนน`, `สูงสุดในห้อง ${fx(top.act || 0)}`],
     special: [`ได้ ${fx(d.specialEarned || 0)} คะแนน`, `สูงสุดในห้อง ${fx(top.special || 0)}`]
@@ -628,7 +630,81 @@ function roundPartsHtml(x, info) {
   return `<div class="rparts">${PART_LIST.filter(p => x.parts[p[0]] !== undefined).map(([k, , l]) => {
     const got = x.parts[k], max = x.pmax && x.pmax[k] !== undefined ? x.pmax[k] : null;
     return `<div class="rp"><span class="grow">${l}${x.detail ? `<div class="small muted">${what[k][0]} · ${what[k][1]}</div>` : ''}</span><b class="${max !== null && got >= max ? 'ok' : ''}">${fx(got)}</b>${max !== null ? `<span class="muted small">/${max}</span>` : ''}</div>`;
-  }).join('')}<div class="small muted" style="margin-top:4px">เต็มของแต่ละส่วน = เพื่อนที่ทำได้มากที่สุดในห้อง</div></div>`;
+  }).join('')}<div class="small muted" style="margin-top:4px">เต็มของแต่ละส่วน = เพื่อนที่ทำได้มากที่สุดในห้อง · เวร = ผ่านกี่ครั้งจากที่ถึงเวร</div></div>`;
+}
+
+/* ---------- ภาพรวมห้อง (ครู) ---------- */
+const OV = { all: false, sort: 'no' };
+const PART_EMO = { saving: '🐷', duty: '🧹', assembly: '🚩', act: '📋', special: '⭐' };
+function heatColor(p) { // p = 0..1 → แดง → เหลือง → เขียว
+  if (p === null) return '#eef2f3';
+  const h = Math.round(p * 130); return `hsl(${h} 70% ${p >= .999 ? 42 : 52}%)`;
+}
+function overviewTeacher(head) {
+  load('classOverview', { all: OV.all }, d => { SC = d.calc; renderOverview(head, d); });
+}
+function renderOverview(head, d) {
+  const c = d.calc, W = c.weights, rows = c.rows, act = PART_LIST.filter(([k]) => c.active[k]);
+  if (!rows.length) return view(head + empty('ยังไม่มีนักเรียน'));
+  const n = rows.length, avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+  const pctOf = (r, k) => W[k] ? r[k] / W[k] : 0;
+  const avgPct = avg(rows.map(r => r.pct));
+  const cash = rows.reduce((t, r) => t + (r.detail.savingCash || 0), 0);
+  const dDays = rows.reduce((t, r) => t + (r.detail.dutyDays || 0), 0), dOk = rows.reduce((t, r) => t + Math.min(r.detail.dutyClean || 0, r.detail.dutyDays || 0), 0);
+  const jobs = rows.reduce((t, r) => t + r.detail.actSent + r.detail.specialSent + r.detail.assemblySent, 0);
+  const jobsMax = n * ((c.targets.actN || 0) + (c.targets.specialN || 0) + (c.targets.assemblyN || 0));
+  const kpi = (emo, big, label, sub, col) => `<div class="kpi" style="--k:${col}"><div class="emo">${emo}</div><div class="big">${big}</div><div class="lbl">${label}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+  const mood = avgPct >= 80 ? '🌟 ยอดเยี่ยม' : avgPct >= 65 ? '😊 ดี' : avgPct >= 50 ? '🙂 พอใช้' : '⚠️ ต้องเร่ง';
+  // แถบรายส่วน
+  const partBars = act.map(([k, , l]) => {
+    const p = avg(rows.map(r => pctOf(r, k))), full = rows.filter(r => pctOf(r, k) >= .999).length, zero = rows.filter(r => r[k] <= 0).length;
+    return `<div class="pbar"><div class="row"><span class="emo">${PART_EMO[k]}</span><b class="grow">${l}</b><b style="color:${heatColor(p)}">${Math.round(p * 100)}%</b></div>
+      <div class="track"><i style="width:${Math.max(2, p * 100)}%;background:${heatColor(p)}"></i></div>
+      <div class="small muted">ได้เต็ม ${full} คน · ยังไม่ได้คะแนน <span style="color:${zero ? 'var(--bad)' : 'inherit'}">${zero} คน</span></div></div>`;
+  }).join('');
+  // การกระจายคะแนน
+  const bands = [[80, 101, '80+', '#10B981'], [70, 80, '70–79', '#84cc16'], [60, 70, '60–69', '#eab308'], [50, 60, '50–59', '#f97316'], [0, 50, '<50', '#E11D48']].reverse();
+  const cnt = bands.map(b => rows.filter(r => r.pct >= b[0] && r.pct < b[1]).length), mx = Math.max(1, ...cnt);
+  const dist = `<div class="dist">${bands.map((b, i) => `<div class="col"><div class="v">${cnt[i]}</div><div class="bar" style="height:${cnt[i] / mx * 100}%;background:${b[3]}"></div><div class="x">${b[2]}%</div></div>`).join('')}</div>`;
+  // เส้นเวลา
+  const tl = d.timeline, series = [['sent', 'ส่งงาน/รายงาน', '#0E7490'], ['dutyOk', 'เวรผ่าน', '#10B981'], ['savers', 'คนออมเงิน', '#F59E0B']];
+  const Wd = 340, Hd = 150, pad = 22, ymax = Math.max(4, ...tl.flatMap(t => series.map(([k]) => t[k])));
+  const X = i => pad + i * (Wd - pad - 6) / Math.max(1, tl.length - 1), Y = v => Hd - 18 - v / ymax * (Hd - 30);
+  const grid = [0, .5, 1].map(f => { const v = Math.round(ymax * f); return `<line x1="${pad}" x2="${Wd - 4}" y1="${Y(v)}" y2="${Y(v)}" stroke="#d8e6e3" stroke-dasharray="3 3"/><text x="${pad - 4}" y="${Y(v) + 3}" text-anchor="end" font-size="9" fill="#4E6B78">${v}</text>`; }).join('');
+  const lines = series.map(([k, , col]) => {
+    const pts = tl.map((t, i) => `${X(i).toFixed(1)},${Y(t[k]).toFixed(1)}`).join(' ');
+    return `<polygon points="${X(0)},${Y(0)} ${pts} ${X(tl.length - 1)},${Y(0)}" fill="${col}" opacity=".10"/><polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>`
+      + tl.map((t, i) => t[k] ? `<circle cx="${X(i)}" cy="${Y(t[k])}" r="2.4" fill="${col}"><title>${thDate(t.date)} · ${t[k]}</title></circle>` : '').join('');
+  }).join('');
+  const ticks = tl.map((t, i) => ((i % 7 === 0 && i < tl.length - 4) || i === tl.length - 1) ? `<text x="${X(i)}" y="${Hd - 4}" text-anchor="${i === tl.length - 1 ? 'end' : i === 0 ? 'start' : 'middle'}" font-size="9" fill="#4E6B78">${+t.date.slice(8)}/${+t.date.slice(5, 7)}</text>` : '').join('');
+  const life = `<svg viewBox="0 0 ${Wd} ${Hd}" class="life">${grid}${lines}${ticks}</svg>
+    <div class="legend">${series.map(([k, l, col]) => `<span><i style="background:${col}"></i>${l} <b>${tl.reduce((t, x) => t + x[k], 0)}</b></span>`).join('')}</div>`;
+  // ตารางสีรายคน
+  let list = rows.map((r, i) => ({ r, i }));
+  if (OV.sort === 'low') list.sort((a, b) => a.r.pct - b.r.pct); else if (OV.sort === 'high') list.sort((a, b) => b.r.pct - a.r.pct);
+  const heat = `<div class="heat"><div class="hrow hh"><span class="nm">ชื่อ</span>${act.map(([k, , l]) => `<span class="c" title="${l}">${PART_EMO[k]}</span>`).join('')}<span class="tot">รวม</span></div>
+    ${list.map(({ r, i }) => `<div class="hrow tap" onclick="A.scPerson(${i})"><span class="nm">${esc(r.no)}. ${esc(r.nickname || r.firstName)}</span>${act.map(([k]) => { const p = pctOf(r, k); return `<span class="c" style="background:${heatColor(p)}">${fx(r[k])}</span>`; }).join('')}<span class="tot"><i style="width:${r.pct}%;background:${heatColor(r.pct / 100)}"></i><b>${Math.round(r.pct)}%</b></span></div>`).join('')}</div>`;
+  // ต้องดูแล
+  const watch = rows.map((r, i) => ({ r, i })).filter(x => x.r.pct < 50).sort((a, b) => a.r.pct - b.r.pct).slice(0, 8);
+  const weakOf = r => act.map(([k, , l]) => [l, pctOf(r, k)]).sort((a, b) => a[1] - b[1]).slice(0, 2).filter(x => x[1] < .999).map(x => x[0]).join(', ');
+  view(head + `
+    <div class="row wrap mb"><div class="seg sm">${[['0', 'รอบปัจจุบัน'], ['1', 'ทั้งเทอม']].map(([v, l]) => `<button class="${String(+OV.all) === v ? 'on' : ''}" onclick="A.ovAll(${v})">${l}</button>`).join('')}</div>
+      <span class="small muted right">${OV.all || !d.since ? 'ข้อมูลทั้งหมด' : '🔒 หลัง ' + thDate(d.since)} · ${n} คน</span></div>
+    <div class="card pad mb center ovhero"><div class="small muted">คะแนนเฉลี่ยของห้อง</div>
+      <div class="ring" style="--p:${avgPct};--c:${heatColor(avgPct / 100)}"><b>${Math.round(avgPct)}<small>%</small></b></div><div class="h">${mood}</div></div>
+    <div class="kpis mb">
+      ${kpi('🐷', baht(cash), 'ออมรวมทั้งห้อง', `สูงสุด ${baht(c.targets.savingTop)}`, '#F59E0B')}
+      ${kpi('🧹', dDays ? Math.round(dOk / dDays * 100) + '%' : '–', 'เวรผ่าน', `${dOk}/${dDays} ครั้งที่ถึงเวร`, '#10B981')}
+      ${kpi('📋', jobsMax ? Math.round(jobs / jobsMax * 100) + '%' : '–', 'ส่งงานแล้ว', `${jobs}/${jobsMax} ชิ้น`, '#0E7490')}
+      ${kpi('⚠️', watch.length, 'ต่ำกว่า 50%', watch.length ? 'ควรติดตาม' : 'ไม่มี 🎉', watch.length ? '#E11D48' : '#10B981')}
+    </div>
+    <div class="card pad mb"><h3 class="mb">📊 ห้องทำแต่ละส่วนได้กี่ %</h3>${partBars || '<p class="muted">ยังไม่มีข้อมูล</p>'}</div>
+    <div class="card pad mb"><h3>📈 ชีวิตห้องเรียน ${tl.length} วันล่าสุด</h3><p class="small muted" style="margin:2px 0 6px">แต่ละวันมีกี่คนส่งงาน · เวรผ่าน · ออมเงิน</p>${life}</div>
+    <div class="card pad mb"><h3 class="mb">👥 นักเรียนกระจายอยู่ช่วงไหน</h3>${dist}</div>
+    ${watch.length ? `<div class="card pad mb warn-box"><h3 class="mb">🔔 ควรติดตาม</h3>${watch.map(({ r, i }) => `<div class="row tap" style="padding:5px 0" onclick="A.scPerson(${i})"><b class="grow">${esc(r.no)}. ${esc(r.nickname || r.firstName)}</b><span class="small">พลาด: ${esc(weakOf(r))}</span><b style="margin-left:8px;color:var(--bad)">${Math.round(r.pct)}%</b></div>`).join('')}</div>` : ''}
+    <div class="card pad mb"><h3 class="mb">🟩 ตารางสีรายคน</h3><div class="row mb"><span class="small muted grow">เรียงตาม</span><div class="seg sm">${[['no', 'เลขที่'], ['low', 'น้อย→มาก'], ['high', 'มาก→น้อย']].map(([k, l]) => `<button class="${OV.sort === k ? 'on' : ''}" onclick="A.ovSort('${k}')">${l}</button>`).join('')}</div></div>
+      <div class="small muted mb">เขียว = ได้เต็ม · เหลือง = ครึ่ง ๆ · แดง = ยังไม่ได้ · แตะชื่อดูรายละเอียด<br>${act.map(([k, , l]) => `${PART_EMO[k]} ${l} (${fx(W[k])})`).join(' · ')}</div>${heat}</div>`);
+  window._OVD = { head, d };
 }
 
 function gradeCls(g) { return +g === 0 ? 'g0' : +g < 2 ? 'g1' : ''; }
@@ -851,7 +927,7 @@ PAGES.settings = () => {
         <div class="grid2"><label>🐷 ออมเงิน<input name="w_saving" type="number" inputmode="decimal" value="${esc(s.w_saving)}"></label><label>🧹 ทำเวร<input name="w_duty" type="number" inputmode="decimal" value="${esc(s.w_duty)}"></label>
         <label>🚩 เข้าแถว<input name="w_assembly" type="number" inputmode="decimal" value="${esc(s.w_assembly)}"></label><label>📌 กิจกรรม<input name="w_act" type="number" inputmode="decimal" value="${esc(s.w_act)}"></label>
         <label>⭐ กิจกรรมพิเศษ<input name="w_special" type="number" inputmode="decimal" value="${esc(s.w_special)}"></label><div id="wSum" class="wsum"></div></div>
-        <p class="small muted" style="margin:0">ทุกส่วนเทียบกับ <b>คนที่ทำได้มากที่สุดในห้อง</b> (คนนั้นได้เต็มส่วนนั้น) · ส่วนที่ยังไม่มีใครได้คะแนนจะไม่นำมาคิด</p>
+        <p class="small muted" style="margin:0">ทุกส่วนเทียบกับ <b>คนที่ทำได้มากที่สุดในห้อง</b> (คนนั้นได้เต็มส่วนนั้น) ยกเว้นเวร = ผ่านกี่ครั้งจากจำนวนครั้งที่ถึงเวรของตัวเอง · ส่วนที่ยังไม่มีใครได้คะแนนจะไม่นำมาคิด</p>
         <h3 class="mt mb">📊 เกณฑ์ตัดเกรด (ร้อยละขั้นต่ำ)</h3>
         <div class="grid2" style="grid-template-columns:repeat(4,1fr)">${scale.map(([m, g], i) => `<label>เกรด ${esc(g)}<input data-g="${esc(g)}" name="gs${i}" type="number" inputmode="decimal" value="${m}"></label>`).join('')}</div>
         <h3 class="mt mb">📑 รอบคะแนน (รวมกันเป็นคะแนนเต็มที่ใช้ตัดเกรด)</h3>
@@ -1247,6 +1323,8 @@ const A = {
 
   /* ----- score ----- */
   scTab(t) { SCT.tab = t; PAGES.score(t); },
+  ovAll(v) { OV.all = !!v; PAGES.score('overview'); },
+  ovSort(k) { OV.sort = k; if (window._OVD) renderOverview(window._OVD.head, window._OVD.d); },
   async computeGrades(btn) {
     btn.disabled = true;
     try { SC = await api('scoreCompute'); renderScore(); UI.toast('คำนวณคะแนนสะสมแล้ว ✓', 'ok'); } catch (e) { UI.toast(e.message, 'err'); }
@@ -1297,10 +1375,10 @@ const A = {
   _detailSheet(d) {
     const W = d.weights, t = d.targets;
     const aoa = [[`คะแนนสะสม${d.from ? ' (ข้อมูลหลังวันที่ ' + thDate(d.from) + ')' : ''}`], [],
-      ['เลขที่', 'ชื่อ-นามสกุล', 'ชื่อเล่น', `ออมเงิน (${d.active.saving ? W.saving : '-'})`, 'ยอดออม (บาท)', 'ยอดสูงสุดห้อง', `ทำเวร (${d.active.duty ? W.duty : '-'})`, 'ส่งรายงานเวร (ครั้ง)', `เวรสะอาด (เต็ม ${t.duty} ครั้ง)`,
+      ['เลขที่', 'ชื่อ-นามสกุล', 'ชื่อเล่น', `ออมเงิน (${d.active.saving ? W.saving : '-'})`, 'ยอดออม (บาท)', 'ยอดสูงสุดห้อง', `ทำเวร (${d.active.duty ? W.duty : '-'})`, 'ส่งรายงานเวร (ครั้ง)', 'ถึงเวร (ครั้ง)', 'เวรผ่าน (ครั้ง)',
         `เข้าแถว (${d.active.assembly ? W.assembly : '-'})`, `ส่งสรุปเข้าแถว (จาก ${t.assemblyN} ครั้ง)`, `กิจกรรม (${d.active.act ? W.act : '-'})`, `ส่งกิจกรรม (จาก ${t.actN})`,
         `กิจกรรมพิเศษ (${d.active.special ? W.special : '-'})`, `ส่งกิจกรรมพิเศษ (จาก ${t.specialN})`, `รวม (${d.wsum})`, 'ร้อยละ']];
-    d.rows.forEach(r => { const x = r.detail; aoa.push([num(r.no) || r.no, r.firstName, r.nickname, r.saving, x.savingCash, x.savingTop, r.duty, x.dutySent, x.dutyClean, r.assembly, x.assemblySent, r.act, x.actSent, r.special, x.specialSent, r.total, r.pct]); });
+    d.rows.forEach(r => { const x = r.detail; aoa.push([num(r.no) || r.no, r.firstName, r.nickname, r.saving, x.savingCash, x.savingTop, r.duty, x.dutySent, x.dutyDays || 0, x.dutyClean, r.assembly, x.assemblySent, r.act, x.actSent, r.special, x.specialSent, r.total, r.pct]); });
     const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 7 }, { wch: 26 }, { wch: 9 }].concat(Array(14).fill({ wch: 13 })); return ws;
   },
   async exportXlsx() {

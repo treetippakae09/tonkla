@@ -374,3 +374,34 @@ tr.tap:active td { background: var(--bg2); }
 .rparts .rp { display: flex; align-items: center; gap: 4px; padding: 5px 0; border-bottom: 1px dotted rgba(0,0,0,.08); font-size: .92rem; }
 .rparts .rp:last-of-type { border-bottom: 0; }
 .rparts .rp b.ok { color: var(--sea); }
+
+/* ภาพรวมห้อง */
+.ovhero .ring { --p: 0; width: 132px; height: 132px; margin: 8px auto; border-radius: 50%; display: grid; place-items: center;
+  background: conic-gradient(var(--c) calc(var(--p) * 1%), #e3efec 0); border: 2px solid var(--line); }
+.ovhero .ring b { width: 100px; height: 100px; border-radius: 50%; background: #fff; display: grid; place-items: center; font-size: 2.2rem; color: var(--line); }
+.ovhero .ring small { font-size: 1rem; }
+.kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.kpi { background: #fff; border: 2px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 10px 12px; border-top: 6px solid var(--k); }
+.kpi .emo { font-size: 1.3rem; } .kpi .big { font-size: 1.45rem; font-weight: 800; color: var(--k); line-height: 1.2; }
+.kpi .lbl { font-weight: 700; font-size: .9rem; } .kpi .sub { font-size: .78rem; color: var(--muted); }
+.pbar { padding: 6px 0 8px; } .pbar .emo { font-size: 1.2rem; margin-right: 6px; }
+.pbar .track { height: 14px; background: #e3efec; border-radius: 99px; overflow: hidden; margin: 4px 0 3px; border: 1.5px solid var(--line); }
+.pbar .track i { display: block; height: 100%; border-radius: 99px; transition: width .6s; }
+.dist { display: flex; gap: 8px; align-items: flex-end; height: 150px; padding-top: 4px; }
+.dist .col { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; }
+.dist .bar { width: 100%; min-height: 3px; border-radius: 10px 10px 3px 3px; border: 1.5px solid var(--line); }
+.dist .v { font-weight: 800; } .dist .x { font-size: .75rem; color: var(--muted); margin-top: 3px; }
+.life { width: 100%; height: auto; display: block; }
+.legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: .8rem; margin-top: 4px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+.heat { display: flex; flex-direction: column; gap: 3px; }
+.hrow { display: flex; align-items: center; gap: 3px; font-size: .82rem; }
+.hrow .nm { flex: 0 0 78px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hrow .c { flex: 1; text-align: center; border-radius: 6px; padding: 5px 0; color: #fff; font-weight: 700; text-shadow: 0 1px 1px rgba(0,0,0,.25); }
+.hrow.hh .c { color: inherit; text-shadow: none; font-size: 1rem; }
+.hrow .tot { flex: 0 0 62px; position: relative; height: 22px; background: #e3efec; border-radius: 6px; overflow: hidden; }
+.hrow .tot i { position: absolute; inset: 0 auto 0 0; } .hrow .tot b { position: relative; display: block; text-align: center; line-height: 22px; font-size: .8rem; }
+.hrow.hh .tot { background: none; text-align: center; }
+.seg.sm button { padding: 4px 9px; font-size: .78rem; }
+.ovhero .ring b { display: flex; align-items: baseline; justify-content: center; padding-top: 30px; box-sizing: border-box; }
+.seg.sm button { white-space: nowrap; }
