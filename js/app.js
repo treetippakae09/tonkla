@@ -590,7 +590,7 @@ function scoreParts(r, d, redo) {
     duty: x.dutyDays ? `ผ่าน ${got(x.dutyClean, x.dutyDays, 'ครั้ง')} ที่ถึงเวร · ส่งรายงาน ${x.dutySent} ครั้ง${x.dutyClean < x.dutyDays ? ` · <span style="color:var(--bad)">พลาด ${x.dutyDays - x.dutyClean} ครั้ง</span>` : ' 🏆'}` : 'ยังไม่ถึงเวรในช่วงนี้ (ได้เต็ม)',
     assembly: `${got(fx(x.assemblyEarned), fx(t.assembly), 'คะแนน')} · ส่งสรุป ${x.assemblySent}/${t.assemblyN} ครั้ง ผ่าน ${x.assemblyOk}`,
     act: `${got(fx(x.actEarned), fx(t.act), 'คะแนน')} · ส่ง ${x.actSent}/${t.actN} งาน ผ่าน ${x.actOk}`,
-    special: `${got(fx(x.specialEarned), fx(t.special), 'คะแนน')} · ส่ง ${x.specialSent}/${t.specialN} งาน ผ่าน ${x.specialOk}`
+    special: `ร่วมแล้ว <b class="got">${x.specialOk}</b> กิจกรรม (ร่วม 1 กิจกรรมก็ได้เต็ม${x.specialOk ? ' 🏆' : ''}) · ร่วมมากสุดในห้อง ${t.specialTopN || 0} · มีทั้งหมด ${t.specialN} กิจกรรม${x.specialSent > x.specialOk ? ` · รอตรวจ ${x.specialSent - x.specialOk}` : ''}`
   };
   let weak = null;
   PART_LIST.forEach(([k]) => { if (d.active[k] && W[k] && (!weak || r[k] / W[k] < r[weak] / W[weak])) weak = k; });
@@ -598,7 +598,7 @@ function scoreParts(r, d, redo) {
       const on = d.active[k], v = r[k], w = W[k];
       return `<div class="b${on ? '' : ' off'}"><div class="row">${icBadge(icn, 'sm')}<span>${l}</span><b class="right">${on ? fx(v) + '/' + fx(w) : '—'}</b></div>
         <div class="prog"><i style="width:${on && w ? Math.min(100, v / w * 100) : 0}%"></i></div><div class="small muted">${on ? sub[k] : 'ยังไม่มีข้อมูลส่วนนี้ (ไม่นำมาคิด)'}</div>${on ? redoBtn(k, w && v >= w, redo) : ''}</div>`;
-    }).join('')}<p class="small muted" style="margin:4px 0 0">“เต็ม” = เพื่อนที่ทำได้มากที่สุดในห้อง ใครทำได้เท่าคนนั้นได้คะแนนเต็มส่วนนั้น</p></div>
+    }).join('')}<p class="small muted" style="margin:4px 0 0">“เต็ม” = เพื่อนที่ทำได้มากที่สุดในห้อง · เวร = ผ่านทุกครั้งที่ถึงเวร · กิจกรรมพิเศษ = ร่วม 1 กิจกรรมก็ได้เต็ม</p></div>
     ${weak && r[weak] < W[weak] ? `<div class="card pad mt warn-box small">💡 ส่วนที่ควรเก็บคะแนนเพิ่ม: <b>${PART_LIST.find(p => p[0] === weak)[2]}</b> (${fx(r[weak])}/${fx(W[weak])})</div>` : ''}`;
 }
 function sinceNote(d) { return d.from ? `<div class="small muted center" style="margin-top:6px">🔒 นับเฉพาะข้อมูลหลังวันที่ ${thDate(d.from)}</div>` : ''; }
@@ -677,12 +677,12 @@ function roundPartsHtml(x, info) {
     duty: d.dutyDays !== undefined ? [`ถึงเวร ${d.dutyDays} ครั้ง`, `ผ่าน ${d.dutyClean || 0} ครั้ง`] : [`เวรสะอาด ${d.dutyClean || 0} ครั้ง`, `สูงสุดในห้อง ${top.duty || 0} ครั้ง`],
     assembly: [`ได้ ${fx(d.assemblyEarned || 0)} คะแนน`, `สูงสุดในห้อง ${fx(top.assembly || 0)}`],
     act: [`ได้ ${fx(d.actEarned || 0)} คะแนน`, `สูงสุดในห้อง ${fx(top.act || 0)}`],
-    special: [`ได้ ${fx(d.specialEarned || 0)} คะแนน`, `สูงสุดในห้อง ${fx(top.special || 0)}`]
+    special: [`ร่วม ${d.specialOk || 0} กิจกรรม (1 กิจกรรม = เต็ม)`, `ร่วมมากสุดในห้อง ${top.specialN || 0}`]
   };
   return `<div class="rparts">${PART_LIST.filter(p => x.parts[p[0]] !== undefined).map(([k, , l]) => {
     const got = x.parts[k], max = x.pmax && x.pmax[k] !== undefined ? x.pmax[k] : null;
     return `<div class="rp"><span class="grow">${l}${x.detail ? `<div class="small muted">${what[k][0]} · ${what[k][1]}</div>` : ''}</span><b class="${max !== null && got >= max ? 'ok' : ''}">${fx(got)}</b>${max !== null ? `<span class="muted small">/${max}</span>` : ''}</div>`;
-  }).join('')}<div class="small muted" style="margin-top:4px">เต็มของแต่ละส่วน = เพื่อนที่ทำได้มากที่สุดในห้อง · เวร = ผ่านกี่ครั้งจากที่ถึงเวร</div></div>`;
+  }).join('')}<div class="small muted" style="margin-top:4px">เต็มของแต่ละส่วน = เพื่อนที่ทำได้มากที่สุดในห้อง · เวร = ผ่านกี่ครั้งจากที่ถึงเวร · กิจกรรมพิเศษ = ร่วม 1 กิจกรรมก็ได้เต็ม</div></div>`;
 }
 
 /* ---------- ภาพรวมห้อง (ครู) ---------- */
@@ -980,7 +980,7 @@ PAGES.settings = () => {
         <div class="grid2"><label>🐷 ออมเงิน<input name="w_saving" type="number" inputmode="decimal" value="${esc(s.w_saving)}"></label><label>🧹 ทำเวร<input name="w_duty" type="number" inputmode="decimal" value="${esc(s.w_duty)}"></label>
         <label>🚩 เข้าแถว<input name="w_assembly" type="number" inputmode="decimal" value="${esc(s.w_assembly)}"></label><label>📌 กิจกรรม<input name="w_act" type="number" inputmode="decimal" value="${esc(s.w_act)}"></label>
         <label>⭐ กิจกรรมพิเศษ<input name="w_special" type="number" inputmode="decimal" value="${esc(s.w_special)}"></label><div id="wSum" class="wsum"></div></div>
-        <p class="small muted" style="margin:0">ทุกส่วนเทียบกับ <b>คนที่ทำได้มากที่สุดในห้อง</b> (คนนั้นได้เต็มส่วนนั้น) ยกเว้นเวร = ผ่านกี่ครั้งจากจำนวนครั้งที่ถึงเวรของตัวเอง · ส่วนที่ยังไม่มีใครได้คะแนนจะไม่นำมาคิด</p>
+        <p class="small muted" style="margin:0">ทุกส่วนเทียบกับ <b>คนที่ทำได้มากที่สุดในห้อง</b> (คนนั้นได้เต็มส่วนนั้น) ยกเว้นเวร = ผ่านกี่ครั้งจากจำนวนครั้งที่ถึงเวรของตัวเอง และกิจกรรมพิเศษ = ร่วมอย่างน้อย 1 กิจกรรมได้เต็ม · ส่วนที่ยังไม่มีใครได้คะแนนจะไม่นำมาคิด</p>
         <h3 class="mt mb">📊 เกณฑ์ตัดเกรด (ร้อยละขั้นต่ำ)</h3>
         <div class="grid2" style="grid-template-columns:repeat(4,1fr)">${scale.map(([m, g], i) => `<label>เกรด ${esc(g)}<input data-g="${esc(g)}" name="gs${i}" type="number" inputmode="decimal" value="${m}"></label>`).join('')}</div>
         <h3 class="mt mb">📑 รอบคะแนน (รวมกันเป็นคะแนนเต็มที่ใช้ตัดเกรด)</h3>
